@@ -1,9 +1,12 @@
+import json
 import matplotlib.pyplot as plt
 import numpy as np
 
 from pathlib import Path
 
+from simple_scenario import Scenario
 from simple_scenario.road import (
+    PolylineSegment,
     SyntheticRoad,
     StraightSegment,
     ArcSegment,
@@ -85,6 +88,31 @@ class TestSyntheticRoad:
             (1001, 1000, 1002, 12, 14, 16),
             (1002, 1001, None, 16, 18, 20),
         ]
+
+    def test_config_of_polylines(self):
+        """The keys of the offset lines become strings in json."""
+        segment = PolylineSegment(
+            ref_line=[[0, 100], [0, 0]],
+            offset_lines={2.0: [[0, 100], [-2, -2]], 4.0: [[0, 100], [-4, -4]]},
+        )
+        road = SyntheticRoad(1, None, [segment])
+        ego_configuration = {
+            "start_lanelet_id": 1000,
+            "start_s": 0,
+            "start_t": 0,
+            "target_s": 90,
+            "target_t": 0,
+        }
+        config = {
+            "scenario_id": "test",
+            "road": road.config,
+            "ego_configuration": ego_configuration,
+            "duration": 1,
+        }
+        loaded = Scenario.from_config(json.loads(json.dumps(config))).road
+
+        assert loaded.width == road.width == 4
+        assert np.array_equal(loaded.lanes[0].center_line, road.lanes[0].center_line)
 
     def test_straight_road_at_angle(self):
         result_dir = self.RESULT_DIR / "test_straight_road_at_angle"

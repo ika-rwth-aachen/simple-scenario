@@ -41,6 +41,7 @@ from .road import (
     ClothoidSegment,
     ArcSegment,
     MappedRoad,
+    PolylineSegment,
 )
 from .trajectory import count_steps
 from .vehicle import Vehicle
@@ -249,7 +250,11 @@ class Scenario(Renderable):
 
         else:
             if len(config["road"]["segments"]) == 1:
-                segments = [StraightSegment(**config["road"]["segments"][0])]
+                segment_config = config["road"]["segments"][0]
+                segment_class = (
+                    PolylineSegment if "ref_line" in segment_config else StraightSegment
+                )
+                segments = [segment_class(**segment_config)]
             elif len(config["road"]["segments"]) == 3:
                 segments = [
                     StraightSegment(**config["road"]["segments"][0]),

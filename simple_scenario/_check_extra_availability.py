@@ -2,6 +2,7 @@
 # commonroad extra
 try:
     import commonroad
+    import commonroad_clcs
     import commonroad_dc
     import shapely
 

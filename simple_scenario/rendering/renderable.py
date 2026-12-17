@@ -41,7 +41,7 @@ class Renderable(ABC):
         if isinstance(plot_dir_or_ax, plt.Axes):
             return "ax"
 
-        if isinstance(plot_dir_or_ax, (Path, str)):
+        if isinstance(plot_dir_or_ax, Path | str):
             if not Path(plot_dir_or_ax).exists():
                 msg = "Given 'plot_dir' does not exist. Please create it first."
                 raise FileNotFoundError(msg)

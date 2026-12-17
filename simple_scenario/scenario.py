@@ -4,10 +4,10 @@ import io
 import json
 import matplotlib.pyplot as plt
 import numpy as np
-import warnings
 
 from copy import deepcopy
 from loguru import logger
+from lxml import etree
 from matplotlib.transforms import Bbox
 from pathlib import Path
 from PIL import Image
@@ -20,7 +20,8 @@ if CR_AVAILABLE:
     from commonroad_dc import pycrcc
     from commonroad.common.file_reader import CommonRoadFileReader
     from commonroad.common.solution import VehicleType
-    from commonroad.scenario.trajectory import Trajectory, State
+    from commonroad.scenario.state import KSState
+    from commonroad.scenario.trajectory import Trajectory
     from commonroad_dc.boundary import boundary
     from commonroad_dc.collision.trajectory_queries.trajectory_queries import (
         obb_enclosure_polygons_static,
@@ -30,7 +31,6 @@ if CR_AVAILABLE:
         VehicleDynamics,
         VehicleParameterMapping,
     )
-    from shapely.errors import ShapelyDeprecationWarning
 
     from .lanelet_network_wrapper import LaneletNetworkWrapper
     from .commonroad_interface import CommonroadInterface
@@ -175,7 +175,7 @@ class Scenario(Renderable):
         elif isinstance(scenario_or_config_or_file, dict):
             scenario = cls.from_config(scenario_or_config_or_file)
 
-        elif isinstance(scenario_or_config_or_file, (Path, str)):
+        elif isinstance(scenario_or_config_or_file, Path | str):
             scenario_or_config_or_file = Path(scenario_or_config_or_file)
 
             if scenario_or_config_or_file.suffix == ".json":
@@ -196,7 +196,7 @@ class Scenario(Renderable):
         Load from a json config file.
         """
 
-        if not isinstance(config_file, (Path, str)):
+        if not isinstance(config_file, Path | str):
             msg = "Wrong input type for config_file. Please provide a str or Path to the json."
             raise TypeError(msg)
 
@@ -292,7 +292,7 @@ class Scenario(Renderable):
 
     @classmethod
     def from_cr_xml(cls, cr_xml_path: str | Path) -> Scenario:  # noqa: PLR0912
-        if not isinstance(cr_xml_path, (Path, str)):
+        if not isinstance(cr_xml_path, Path | str):
             msg = "Wrong input type for cr_xml_path. Please provide a str or Path to the xml."
             raise TypeError(msg)
 
@@ -311,11 +311,9 @@ class Scenario(Renderable):
             raise ModuleNotFoundError(msg)
 
         # Load file
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", category=ShapelyDeprecationWarning)
-            scenario, planning_problem_set = CommonRoadFileReader(
-                str(cr_xml_path)
-            ).open()
+        scenario, planning_problem_set = CommonRoadFileReader(str(cr_xml_path)).open()
+        # CR changes ids that do not follow its naming scheme, so take the original one
+        scenario_id = etree.parse(str(cr_xml_path)).getroot().get("benchmarkID")
 
         # Extract planning problem
         planning_problems = list(planning_problem_set.planning_problem_dict.values())
@@ -467,7 +465,7 @@ class Scenario(Renderable):
         duration = duration_steps * dt
 
         scenario = cls(
-            str(scenario.scenario_id),
+            scenario_id,
             road,
             ego_configuration,
             vehicles,
@@ -647,7 +645,7 @@ class Scenario(Renderable):
                 new_state_list = []
                 for i, _ in enumerate(x):
                     new_state_list.append(
-                        State(
+                        KSState(
                             position=np.array((x[i], y[i])),
                             steering_angle=steering_angle[i],
                             velocity=v[i],
@@ -899,7 +897,7 @@ class Scenario(Renderable):
 
                 height_px = int((rect[3] - rect[1]) * dpi)
                 width_px = int((rect[2] - rect[0]) * dpi)
-                img_arr = np.reshape(img_data, newshape=(height_px, width_px, -1))
+                img_arr = np.reshape(img_data, (height_px, width_px, -1))
 
                 frame = Image.fromarray(img_arr)
                 frames.append(frame)

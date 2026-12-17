@@ -123,7 +123,7 @@ class Road(Renderable):
         """
 
         def check_array(array_or_number: np.ndarray | float) -> np.ndarray:
-            if isinstance(array_or_number, (float, int)):
+            if isinstance(array_or_number, float | int):
                 array_or_number = np.array([array_or_number]).astype(float)
             return array_or_number
 
@@ -163,7 +163,7 @@ class Road(Renderable):
         """
 
         def check_array(array_or_number: np.ndarray | float) -> np.ndarray:
-            if isinstance(array_or_number, (float, int)):
+            if isinstance(array_or_number, float | int):
                 array_or_number = np.array([array_or_number]).astype(float)
             return array_or_number
 

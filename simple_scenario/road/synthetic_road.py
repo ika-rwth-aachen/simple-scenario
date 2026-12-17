@@ -516,7 +516,8 @@ class SyntheticRoad(Road):
         title = f"Road ({', '.join(additional_info)})"
 
         ax.set(title=title, xlabel="X position in m", ylabel="Y position in m")
-        ax.legend()
+        if ax.get_legend_handles_labels()[0]:
+            ax.legend()
         # Set axis limits
         margin = 5
         # Find road boundaries

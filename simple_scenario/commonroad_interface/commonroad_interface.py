@@ -24,6 +24,7 @@ from .lanelet_network_creator import LaneletNetworkCreator
 
 from ..lanelet_network_wrapper import LaneletNetworkWrapper
 from ..road.synthetic_road import SyntheticRoad
+from ..trajectory import count_steps
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -276,7 +277,7 @@ class CommonroadInterface:
         # Goal regions
         goal_states = []
 
-        max_time_step = int(np.floor(duration / dt))
+        max_time_step = count_steps(duration, dt)
 
         goal_shape = self._create_goal_shape()
         goal_area_theta = goal_shape.orientation

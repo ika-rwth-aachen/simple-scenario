@@ -9,7 +9,7 @@ from vehiclemodels.parameters_vehicle2 import parameters_vehicle2
 from vehiclemodels.parameters_vehicle3 import parameters_vehicle3
 
 from .rendering import Renderable
-from .trajectory import LaneChange, Motion, Trajectory, compute_trajectory
+from .trajectory import LaneChange, Motion, Trajectory, compute_trajectory, count_steps
 
 if TYPE_CHECKING:
     import matplotlib.pyplot as plt
@@ -512,11 +512,11 @@ class Vehicle(Renderable):
                 msg = f"Vehicle {self._vehicle_id}: {name} is missing, so the trajectory cannot be computed."
                 raise ValueError(msg)
 
-        full_n_steps = self._n_steps_from_duration_dt(duration, dt)
+        full_n_steps = count_steps(duration, dt)
         active_duration = (
             duration if self._duration is None else min(self._duration, duration)
         )
-        n_steps = self._n_steps_from_duration_dt(active_duration, dt)
+        n_steps = count_steps(active_duration, dt)
 
         if n_steps > 0:
             try:
@@ -558,11 +558,6 @@ class Vehicle(Renderable):
             np.nanmax(self._x[valid_mask]),
             np.nanmax(self._y[valid_mask]),
         )
-
-    @staticmethod
-    def _n_steps_from_duration_dt(duration: float, dt: float) -> int:
-        n_steps = int(np.floor(duration / dt))
-        return n_steps
 
     def _plot_in_ax(
         self,

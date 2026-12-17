@@ -42,6 +42,7 @@ from .road import (
     ArcSegment,
     MappedRoad,
 )
+from .trajectory import count_steps
 from .vehicle import Vehicle
 
 
@@ -380,7 +381,7 @@ class Scenario(Renderable):
         """
         Total number of steps in the scenario.
         """
-        return round(self._duration / self._dt)
+        return count_steps(self._duration, self._dt)
 
     @property
     def steps(self) -> np.ndarray:
@@ -531,8 +532,7 @@ class Scenario(Renderable):
             )
 
             # Collision objects
-            timesteps = int(self._duration / self._dt)
-            for timestep in range(timesteps):
+            for timestep in self.steps:
                 # Create collision objects
                 collision_objs = []
                 for do in cr_scenario.dynamic_obstacles:

@@ -318,52 +318,14 @@ class EgoConfiguration(StartAndTarget, Renderable):
 
     def _plot_in_ax(self, ax: plt.Axes, *args, **kwargs) -> None:  # noqa: ARG002
         # Ego starting state
-
-        def get_rotated_bbox_pts(
-            center_x: float,
-            center_y: float,
-            heading: float,
-            length: float,
-            width: float,
-        ) -> np.ndarray:
-            T = np.array(  # noqa: N806
-                [
-                    [np.cos(heading), -np.sin(heading), 0, center_x],
-                    [np.sin(heading), np.cos(heading), 0, center_y],
-                    [0, 0, 1, 0],
-                    [0, 0, 0, 1],
-                ]
-            )
-
-            xmin = -length / 2
-            xmax = length / 2
-            ymin = -width / 2
-            ymax = width / 2
-
-            pt0 = np.dot(T, np.array([xmin, ymin, 0, 1]))[:2]
-            pt1 = np.dot(T, np.array([xmax, ymin, 0, 1]))[:2]
-            pt2 = np.dot(T, np.array([xmax, ymax, 0, 1]))[:2]
-            pt3 = np.dot(T, np.array([xmin, ymax, 0, 1]))[:2]
-
-            pts = np.array([pt0, pt1, pt2, pt3])
-            return pts
-
-        pts = get_rotated_bbox_pts(
-            self.start_x, self.start_y, self._start_heading, self.length, self.width
-        )
-
-        pts_closed = np.vstack((pts, pts[0]))
-        ax.plot(pts_closed[:, 0], pts_closed[:, 1], "b-", zorder=20, label="Ego start")
-
         rect_patch = Rectangle(
             (self.start_x - self.length / 2, self.start_y - self.width / 2),
             self.length,
             self.width,
             angle=np.rad2deg(self._start_heading),
             rotation_point="center",
-            alpha=0.25,
             zorder=20,
-            facecolor="b",
+            facecolor=("b", 0.25),
             edgecolor="b",
             label="Ego start",
         )
@@ -382,6 +344,11 @@ class EgoConfiguration(StartAndTarget, Renderable):
     def _format_ax(self, ax: plt.Axes, *args, **kwargs) -> None:  # noqa: ARG002
         ax.grid()
         ax.legend()
+
+        margin = 5
+        xmin, ymin, xmax, ymax = self.get_boundary_rect()
+        ax.set_xlim(xmin - margin, xmax + margin)
+        ax.set_ylim(ymin - margin, ymax + margin)
 
         ax.set(
             title="Ego configuration",

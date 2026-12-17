@@ -15,7 +15,7 @@ from simple_scenario import (
     CR_AVAILABLE,
     FromDataConfigError,
 )
-from simple_scenario.rendering import create_scenario_plot_ax
+from simple_scenario.rendering import create_scenario_plot_ax, place_legend_below
 from simple_scenario.road import SyntheticRoad, StraightSegment
 
 
@@ -319,9 +319,33 @@ class TestScenario:
             assert gif.n_frames == 5
             full_size = (320, 240)
             assert (gif.size == full_size) != crop_gif
-            # Nothing is cut off
+            # The white space is cropped except for a small border
+            border = 2
+            width, height = gif.size
             content_box = ImageChops.invert(gif.convert("RGB")).getbbox()
-            assert (content_box == (0, 0, *gif.size)) == crop_gif
+            expected_box = (border, border, width - border, height - border)
+            assert (content_box == expected_box) == crop_gif
+
+    def test_render_gif_keeps_legend(self, tmp_path, monkeypatch):
+        """The legend must not change if a vehicle has no position anymore."""
+        config = json.loads((self.DATA_DIR / "a_example.json").read_text())
+        scenario = Scenario.from_config({**config, "duration": 0.5})
+        scenario.vehicles[0].x[3:] = np.nan
+
+        labels = []
+
+        def record_labels(ax):
+            place_legend_below(ax)
+            labels.append([text.get_text() for text in ax.get_legend().get_texts()])
+
+        monkeypatch.setattr(
+            "simple_scenario.scenario.place_legend_below", record_labels
+        )
+        scenario.render_gif(tmp_path, dpi=50)
+
+        expected_labels = ["Ego start", "Ego target"]
+        expected_labels += [f"Vehicle {vehicle.id}" for vehicle in scenario.vehicles]
+        assert labels == [expected_labels] * 5
 
     def test_load_from_config(self):
         result_dir = self.RESULT_DIR / "test_load_from_config"

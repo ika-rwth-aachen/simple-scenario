@@ -9,7 +9,7 @@ from copy import deepcopy
 from loguru import logger
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from pathlib import Path
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageOps
 from tqdm import tqdm
 
 from . import CR_AVAILABLE
@@ -34,7 +34,7 @@ if CR_AVAILABLE:
 from .from_data_config_error import FromDataConfigError
 from .ego_configuration import EgoConfiguration
 from .openscenario import create_openscenario
-from .rendering import Renderable, get_rcParams
+from .rendering import Renderable, get_rcParams, place_legend_below
 from .road import (
     SyntheticRoad,
     StraightSegment,
@@ -665,7 +665,7 @@ class Scenario(Renderable):
             title += f" ({timestep * self._dt:.1f}s)"
         ax.set_title(title)
 
-        ax.legend(ncols=3, loc="upper right")
+        ax.legend()
 
         ax.set_aspect("equal")
 
@@ -696,6 +696,9 @@ class Scenario(Renderable):
             frames.append(frame.crop(box))
             boxes.append(box)
         frames = self._align_gif_frames(frames, boxes)
+        if crop_gif:
+            border = round(0.05 * dpi)
+            frames = [ImageOps.expand(frame, border, "white") for frame in frames]
 
         plot_name = f"{self._scenario_id}"
         if plot_name_suffix:
@@ -731,6 +734,7 @@ class Scenario(Renderable):
             self._format_ax(ax, timestep, include_traces)
 
             canvas = FigureCanvasAgg(f)
+            place_legend_below(ax)
             canvas.draw()
             plt.close(f)
 

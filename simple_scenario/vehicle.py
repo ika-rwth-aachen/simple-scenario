@@ -476,8 +476,8 @@ class Vehicle(StartAndTarget, Renderable):
             y = self._y[0]
             heading = self._heading[0]
         else:
-            if np.isnan(self._x[timestep]) or np.isnan(self._y[timestep]):
-                return
+            # Without a position nothing is visible, but the vehicle stays in the legend,
+            # so that the legend is the same in all frames of a gif
             x = self._x[timestep]
             y = self._y[timestep]
             heading = self._heading[timestep]

@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import numpy as np
+import matplotlib.pyplot as plt
 import pytest
 
 from simple_scenario import EgoConfiguration
@@ -96,6 +97,17 @@ class TestEgoConfiguration:
         assert ego_configuration.width == default.width
         assert ego_configuration.v_lon_max == default.v_lon_max
         assert ego_configuration.a_lon_max == default.a_lon_max
+
+    def test_legend_has_each_label_once(self):
+        ego_configuration = EgoConfiguration(1000, 50, 0, target_s=150, target_t=0)
+        ego_configuration.compile(SyntheticRoad(3, 3.75, [StraightSegment(200)]))
+        figure, ax = plt.subplots()
+
+        ego_configuration.render(ax)
+
+        _, labels = ax.get_legend_handles_labels()
+        plt.close(figure)
+        assert sorted(labels) == ["Ego start", "Ego target"]
 
 
 if __name__ == "__main__":

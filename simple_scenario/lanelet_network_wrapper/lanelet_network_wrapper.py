@@ -66,12 +66,12 @@ class LaneletNetworkWrapper:
         return self._lanelets_by_llt_id[llt_id]
 
     def get_speed_limit_by_pos(self, x: float, y: float) -> float:
-        lanelet_id = self.find_lanelet_id_by_position(x, y)
-        speed_limit = self._traffic_sign_interpreter.speed_limit(
-            frozenset([lanelet_id])
-        )
+        return self.get_speed_limit_by_llt_id(self.find_lanelet_id_by_position(x, y))
 
-        return speed_limit
+    def get_speed_limit_by_llt_id(self, llt_id: int) -> float:
+        self._check_llt_id(llt_id)
+
+        return self._traffic_sign_interpreter.speed_limit(frozenset([llt_id]))
 
     # -- Neighbour lanes --
 

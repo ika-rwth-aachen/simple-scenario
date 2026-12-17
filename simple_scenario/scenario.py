@@ -699,6 +699,7 @@ class Scenario(Renderable):
         if crop_gif:
             border = round(0.05 * dpi)
             frames = [ImageOps.expand(frame, border, "white") for frame in frames]
+        frames = self._quantize_gif_frames(frames)
 
         plot_name = f"{self._scenario_id}"
         if plot_name_suffix:
@@ -756,6 +757,34 @@ class Scenario(Renderable):
             aligned_frame.paste(frame, (box[0] - left, box[1] - top))
             aligned_frames.append(aligned_frame)
         return aligned_frames
+
+    @staticmethod
+    def _quantize_gif_frames(frames: list[Image.Image]) -> list[Image.Image]:
+        """
+        Give all frames one palette, so that the GIF stores only the pixels that change
+        between frames. With a palette per frame (Pillow's default), it is several times larger.
+        """
+        # Sample the colors of all frames at a quarter of the resolution to save memory
+        width, height = (max(1, size // 4) for size in frames[0].size)
+        sample = Image.new("RGB", (width, height * len(frames)))
+        for i, frame in enumerate(frames):
+            sample.paste(
+                frame.resize((width, height), Image.Resampling.NEAREST), (0, i * height)
+            )
+        palette = sample.quantize(128, method=Image.Quantize.FASTOCTREE)
+
+        def to_palette(image: Image.Image) -> Image.Image:
+            return image.quantize(palette=palette, dither=Image.Dither.NONE)
+
+        frames = [to_palette(frame) for frame in frames]
+
+        # The palette mixes white with light gray. Keep the background pure white.
+        white = to_palette(Image.new("RGB", (1, 1), "white")).getpixel((0, 0))
+        colors = palette.getpalette()
+        colors[3 * white : 3 * white + 3] = [255, 255, 255]
+        for frame in frames:
+            frame.putpalette(colors)
+        return frames
 
     def save(self, result_dir: Path | str | list, mode: str = "config") -> None:
         """

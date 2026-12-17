@@ -790,7 +790,7 @@ class Vehicle(Renderable):
                     np.diff(standstill.astype(int), append=0) == -1
                 )[0]
                 for start_idx, end_idx in zip(
-                    standstill_start_idcs, standstill_end_idcs
+                    standstill_start_idcs, standstill_end_idcs, strict=True
                 ):
                     if start_idx == 0:
                         value = initial_heading_guess

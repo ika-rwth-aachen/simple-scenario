@@ -6,7 +6,7 @@ from loguru import logger
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from typing import Generator
+    from collections.abc import Generator
     from pathlib import Path
 
 from .. import CR_AVAILABLE, LXD_AVAILABLE

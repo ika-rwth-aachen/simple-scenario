@@ -118,6 +118,22 @@ class TestOpenxExport:
 
         scenario.save(result_dir, mode="openx")
 
+    @pytest.mark.parametrize(
+        "further_segments", [[], [ClothoidSegment(3), ArcSegment(200, 300)]]
+    )
+    def test_odr_road_has_the_position_of_the_road(self, tmp_path, further_segments):
+        segments = [StraightSegment(100, heading=0.7), *further_segments]
+        road = SyntheticRoad(3, 3.75, segments, x0=200, y0=-50)
+        xodr_file = road.save_opendrive_map(tmp_path, "road")
+
+        geometries = etree.parse(str(xodr_file)).findall(".//planView/geometry")
+        assert len(geometries) == len(segments)
+
+        for geometry, segment in zip(geometries, road.segments, strict=True):
+            start = [float(geometry.get(name)) for name in ("x", "y", "hdg")]
+            expected = [*segment.ref_line[0], segment.ref_line_heading[0]]
+            assert start == pytest.approx(expected, abs=0.02)
+
     def test_map_reference_is_saved(self, tmp_path):
         config = Scenario.from_x(self.DATA_DIR / "a_example.json").config
         scenario = Scenario.from_config(

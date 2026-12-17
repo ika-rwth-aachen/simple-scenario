@@ -182,7 +182,7 @@ def compute_trajectory(
 
     start_lanelet = road.lanelet_map.laneletLayer[start_lanelet_id]
     target_lanelet = road.lanelet_map.laneletLayer[target_lanelet_id]
-    routing_graph = _create_routing_graph(road)
+    routing_graph = road.routing_graph
     route = routing_graph.getRoute(start_lanelet, target_lanelet)
     if route is None:
         msg = f"No valid route found. {route_info}"
@@ -278,14 +278,6 @@ def _compute_motion(
     distance_vector[1:] = np.cumsum(driving_direction * speed_vector * dt)[:-1]
 
     return acceleration_vector, speed_vector, distance_vector
-
-
-def _create_routing_graph(road: Road) -> RoutingGraph:
-    traffic_rules = lanelet2.traffic_rules.create(
-        lanelet2.traffic_rules.Locations.Germany,
-        lanelet2.traffic_rules.Participants.Vehicle,
-    )
-    return lanelet2.routing.RoutingGraph(road.lanelet_map, traffic_rules)
 
 
 def _create_lane_path_towards_target(route: Route, lanelet: Lanelet) -> LanePath:

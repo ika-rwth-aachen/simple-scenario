@@ -12,6 +12,7 @@ from simple_scenario import (
     EgoConfiguration,
     Vehicle,
     CR_AVAILABLE,
+    FromDataConfigError,
 )
 from simple_scenario.rendering import create_scenario_plot_ax
 from simple_scenario.road import SyntheticRoad, StraightSegment
@@ -564,6 +565,91 @@ class TestScenario:
         self._get_cr_interface(scenario)
 
         self._check_feasible(scenario)
+
+
+class TestReuse:
+    """Parts of a scenario may be used in other scenarios as well."""
+
+    @staticmethod
+    def _create_scenario(ego_configuration, vehicles, duration=4, **kwargs):
+        road = SyntheticRoad(3, 3.75, [StraightSegment(500)], **kwargs)
+        return Scenario("test", road, ego_configuration, vehicles, duration)
+
+    @staticmethod
+    def _create_ego_configuration():
+        return EgoConfiguration(
+            start_lanelet_id=1000, start_s=0, start_t=0, target_s=400, target_t=0
+        )
+
+    @staticmethod
+    def _create_vehicle(**kwargs):
+        return Vehicle(7, start_lanelet_id=1000, start_s=50, start_t=0, v0=20, **kwargs)
+
+    def test_on_another_road(self):
+        ego_configuration = self._create_ego_configuration()
+        vehicle = self._create_vehicle()
+
+        first = self._create_scenario(ego_configuration, [vehicle])
+        second = self._create_scenario(ego_configuration, [vehicle], 6, x0=1000)
+
+        assert first.vehicles[0].x.shape == (40,)
+        assert first.vehicles[0].x[0] == pytest.approx(50)
+        assert first.ego_configuration.start_x == pytest.approx(0)
+
+        assert second.vehicles[0].x.shape == (60,)
+        assert second.vehicles[0].x[0] == pytest.approx(1050)
+        assert second.ego_configuration.start_x == pytest.approx(1000)
+
+    def test_compile_again(self):
+        """The positions of the first road must not be mistaken for the given ones."""
+        ego_configuration = self._create_ego_configuration()
+        vehicle = self._create_vehicle()
+        for x0 in (0, 1000):
+            road = SyntheticRoad(3, 3.75, [StraightSegment(500)], x0=x0)
+            vehicle.compile(road, 4, 0.1)
+            ego_configuration.compile(road)
+            assert vehicle.x[0] == pytest.approx(x0 + 50)
+            assert vehicle.start_x == pytest.approx(x0 + 50)
+            assert ego_configuration.start_x == pytest.approx(x0)
+
+    def test_vehicle_from_data(self):
+        """The config of a scenario cannot contain data, even if only one vehicle has some."""
+        data = np.ones(40)
+        vehicle = Vehicle.from_data(8, 100 * data, -5 * data, 0 * data, data, 0 * data)
+        scenario = self._create_scenario(
+            self._create_ego_configuration(), [self._create_vehicle(), vehicle]
+        )
+        assert scenario.vehicles[1] is vehicle
+        with pytest.raises(FromDataConfigError):
+            _ = scenario.config
+
+    def test_copy_of_data(self):
+        data = np.ones(40)
+        vehicle = Vehicle.from_data(8, 100 * data, -5 * data, 0 * data, data, 0 * data)
+        road = SyntheticRoad(3, 3.75, [StraightSegment(500)])
+        options = {
+            "reference_to_map": "Town10HD",
+            "carla_metrics": ["collision"],
+            "stop_on_ego_route_complete": True,
+        }
+        scenario = Scenario(
+            "test",
+            road,
+            self._create_ego_configuration(),
+            [vehicle],
+            4,
+            from_data=True,
+            **options,
+        )
+        copy = scenario.copy()
+
+        assert copy.id == "test_copy"
+        assert copy.vehicles[0] is not vehicle
+        assert copy.vehicles[0].x == pytest.approx(vehicle.x)
+        assert copy.ego_configuration.start_x == scenario.ego_configuration.start_x
+        for name, value in options.items():
+            assert copy._config[name] == value  # noqa: SLF001
+        assert scenario.copy(including_vehicles=False).vehicles == []
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import numpy as np
 from matplotlib.patches import Rectangle
 from typing import TYPE_CHECKING
 
+from .position import Position, StartAndTarget
 from .rendering import Renderable
 from .vehicle import Vehicle
 
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
     from .road.road import Road
 
 
-class EgoConfiguration(Renderable):
+class EgoConfiguration(StartAndTarget, Renderable):
     def __init__(
         self,
         start_lanelet_id: int | None = None,
@@ -95,28 +96,8 @@ class EgoConfiguration(Renderable):
             "controller": controller,
         }
 
-        self._start_position = {
-            "lanelet_id": start_lanelet_id,
-            "s": start_s,
-            "t": start_t,
-            "x": start_x,
-            "y": start_y,
-            "lat": start_lat,
-            "lon": start_lon,
-            "z": z,
-        }
-
-        self._target_position = {
-            "lanelet_id": target_lanelet_id
-            if target_lanelet_id is not None
-            else start_lanelet_id,
-            "s": target_s,
-            "t": target_t,
-            "x": target_x,
-            "y": target_y,
-            "lat": target_lat,
-            "lon": target_lon,
-        }
+        self._start_position = Position.get_start(self._config)
+        self._target_position = Position.get_target(self._config)
 
         self._v0 = v0
         self._vehicle_type_name = vehicle_type_name
@@ -165,10 +146,6 @@ class EgoConfiguration(Renderable):
             self._a_lon_min = value_or_default(a_lon_min, -a_max)
             self._a_lon_max = value_or_default(a_lon_max, a_max)
 
-        self._traffic_rules = lanelet2.traffic_rules.create(
-            lanelet2.traffic_rules.Locations.Germany,
-            lanelet2.traffic_rules.Participants.Vehicle,
-        )
         # Compiled values
         self._compiled = False
         self._start_heading = None
@@ -181,125 +158,14 @@ class EgoConfiguration(Renderable):
         """
         return self._config
 
-    @property
-    def start_lanelet_id(self) -> int:
+    def copy(self) -> EgoConfiguration:
         """
-        Lanelet ID of the start position.
+        Create a copy. It has to be compiled again.
         """
-        self._check_is_compiled()
-        return self._start_position["lanelet_id"]
+        return EgoConfiguration(**self._config)
 
-    @property
-    def start_s(self) -> float:
-        """
-        Start longitudinal position in lanelet coordinates.
-        """
+    def _check_position_is_available(self, name: str) -> None:  # noqa: ARG002
         self._check_is_compiled()
-        return self._start_position["s"]
-
-    @property
-    def start_t(self) -> float:
-        """
-        Start lateral offset in lanelet coordinates.
-        """
-        self._check_is_compiled()
-        return self._start_position["t"]
-
-    @property
-    def start_x(self) -> float:
-        """
-        x coordinate of the start position.
-        """
-        self._check_is_compiled()
-        return self._start_position["x"]
-
-    @property
-    def start_y(self) -> float:
-        """
-        y coordinate of the start position.
-        """
-        self._check_is_compiled()
-        return self._start_position["y"]
-
-    @property
-    def start_lat(self) -> float:
-        """
-        lat coordinate of the start position.
-        """
-        self._check_is_compiled()
-        return self._start_position["lat"]
-
-    @property
-    def start_lon(self) -> float:
-        """
-        lon coordinate of the start position.
-        """
-        self._check_is_compiled()
-        return self._start_position["lon"]
-
-    @property
-    def z(self) -> float:
-        """
-        Constant z coordinate of the ego vehicle.
-        """
-        self._check_is_compiled()
-        return self._start_position["z"]
-
-    @property
-    def target_lanelet_id(self) -> int:
-        """
-        Lanelet ID of the target position.
-        """
-        self._check_is_compiled()
-        return self._target_position["lanelet_id"]
-
-    @property
-    def target_s(self) -> float:
-        """
-        Target longitudinal position in lanelet coordinates.
-        """
-        self._check_is_compiled()
-        return self._target_position["s"]
-
-    @property
-    def target_t(self) -> float:
-        """
-        Target lateral offset in lanelet coordinates.
-        """
-        self._check_is_compiled()
-        return self._target_position["t"]
-
-    @property
-    def target_x(self) -> float:
-        """
-        x coordinate of the target position.
-        """
-        self._check_is_compiled()
-        return self._target_position["x"]
-
-    @property
-    def target_y(self) -> float:
-        """
-        y coordinate of the target position.
-        """
-        self._check_is_compiled()
-        return self._target_position["y"]
-
-    @property
-    def target_lat(self) -> float:
-        """
-        lat coordinate of the target position.
-        """
-        self._check_is_compiled()
-        return self._target_position["lat"]
-
-    @property
-    def target_lon(self) -> float:
-        """
-        lon coordinate of the target position.
-        """
-        self._check_is_compiled()
-        return self._target_position["lon"]
 
     @property
     def v0(self) -> float:
@@ -397,14 +263,17 @@ class EgoConfiguration(Renderable):
             raise Exception(msg)
 
     def compile(self, road: Road) -> None:
-        start_lanelet = road.resolve_position(self._start_position)
-        target_lanelet = road.resolve_position(self._target_position)
+        # Always start from the given values, the ego may have been compiled for another road
+        start = road.resolve_position(Position.get_start(self._config), "start")
+        target = road.resolve_position(Position.get_target(self._config), "target")
+        start_lanelet = road.lanelet_map.laneletLayer[start.lanelet_id]
+        target_lanelet = road.lanelet_map.laneletLayer[target.lanelet_id]
 
         for name, value in (
-            ("start_s", self._start_position["s"]),
-            ("start_t", self._start_position["t"]),
-            ("target_s", self._target_position["s"]),
-            ("target_t", self._target_position["t"]),
+            ("start_s", start.s),
+            ("start_t", start.t),
+            ("target_s", target.s),
+            ("target_t", target.t),
         ):
             if value is None:
                 msg = f"Ego configuration: {name} is missing."
@@ -414,31 +283,24 @@ class EgoConfiguration(Renderable):
         # Moved along lanelet for 1s
         x1, y1 = road.from_frenet_to_cart(
             start_lanelet.centerline,
-            self._start_position["s"] + 0.5,
-            self._start_position["t"],
+            start.s + 0.5,
+            start.t,
         )
-        start_heading = np.arctan2(
-            y1 - self._start_position["y"], x1 - self._start_position["x"]
-        )
+        start_heading = np.arctan2(y1 - start.y, x1 - start.x)
 
         # Calculate route length
-        routing_graph = lanelet2.routing.RoutingGraph(
-            road.lanelet_map, self._traffic_rules
-        )
-        route = routing_graph.getRoute(start_lanelet, target_lanelet)
+        route = road.routing_graph.getRoute(start_lanelet, target_lanelet)
         if route is None:
             msg = (
                 "No valid route found. Please check the route "
-                f"(start_lanelet_id: {self._start_position['lanelet_id']} -> target_lanelet_id: {self._target_position['lanelet_id']})."
+                f"(start_lanelet_id: {start.lanelet_id} -> target_lanelet_id: {target.lanelet_id})."
             )
             raise ValueError(msg)
 
         target_lanelet_length = lanelet2.geometry.length2d(target_lanelet)
         route_length = route.length2d()
-        route_length -= self._start_position["s"]
-        route_length -= target_lanelet_length - min(
-            self._target_position["s"], target_lanelet_length
-        )
+        route_length -= start.s
+        route_length -= target_lanelet_length - min(target.s, target_lanelet_length)
 
         if route_length < -1e-6:
             msg = (
@@ -448,6 +310,8 @@ class EgoConfiguration(Renderable):
             raise ValueError(msg)
 
         # Compiled values
+        self._start_position = start
+        self._target_position = target
         self._start_heading = start_heading
         self._route_length = max(0.0, route_length)
         self._compiled = True
@@ -507,8 +371,8 @@ class EgoConfiguration(Renderable):
 
         # Ego target position
         ax.plot(
-            self._target_position["x"],
-            self._target_position["y"],
+            self._target_position.x,
+            self._target_position.y,
             "gx",
             markersize=5,
             zorder=20,

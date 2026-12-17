@@ -111,10 +111,12 @@ class Scenario(Renderable):
         # CR interface
         self._cr_interface = None
 
-        self._compiled = False
         self._compile()
 
-        self._initialized_from_data = from_data
+        # The config cannot contain data
+        self._initialized_from_data = from_data or any(
+            vehicle.initialized_from_data for vehicle in self._vehicles
+        )
 
         # Results of is_feasible() for each combination of checks
         self._is_feasible = {}
@@ -139,20 +141,19 @@ class Scenario(Renderable):
 
         except FromDataConfigError:
             # Scenario has been created from data, cannot use config
-            road_copy = self._road.copy()
-
-            vehicles = None
-            if including_vehicles:
-                vehicles = deepcopy(self._vehicles)
-
             scenario_copy = Scenario(
                 scenario_id=f"{self._scenario_id}_{copied_scenario_id_suffix}",
-                road=road_copy,
-                ego_configuration=deepcopy(self._ego_configuration),
-                vehicles=vehicles,
+                road=self._road.copy(),
+                ego_configuration=self._ego_configuration.copy(),
+                vehicles=[vehicle.copy() for vehicle in self._vehicles]
+                if including_vehicles
+                else None,
                 duration=self._duration,
                 dt=self._dt,
                 from_data=True,
+                reference_to_map=self._reference_to_map,
+                carla_metrics=deepcopy(self._carla_metrics),
+                stop_on_ego_route_complete=self._stop_on_ego_route_complete,
             )
         return scenario_copy
 
@@ -323,20 +324,20 @@ class Scenario(Renderable):
         Create absolute cartesian trajectories
         """
 
-        # Compile ego confiuration
-        if not self._ego_configuration.compiled:
-            self._ego_configuration.compile(self._road)
+        # They belong to another scenario or road, if they have been compiled before
+        if self._ego_configuration.compiled:
+            self._ego_configuration = self._ego_configuration.copy()
+        self._ego_configuration.compile(self._road)
 
-        # Compile vehicles
+        self._vehicles = [
+            vehicle.copy()
+            if vehicle.compiled and not vehicle.initialized_from_data
+            else vehicle
+            for vehicle in self._vehicles
+        ]
         for vehicle in self._vehicles:
-            if not vehicle.compiled:
-                vehicle.compile(
-                    self._road,
-                    self._duration,
-                    self._dt,
-                )
-
-        self._compiled = True
+            if not vehicle.initialized_from_data:
+                vehicle.compile(self._road, self._duration, self._dt)
 
     @property
     def id(self) -> str:

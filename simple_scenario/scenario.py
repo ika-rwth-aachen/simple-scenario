@@ -895,8 +895,8 @@ class Scenario(Renderable):
                     io_buf.seek(0)
                     img_data = np.frombuffer(io_buf.getvalue(), dtype=np.uint8)
 
-                height_px = int((rect[3] - rect[1]) * dpi)
-                width_px = int((rect[2] - rect[0]) * dpi)
+                height_px = round((rect[3] - rect[1]) * dpi)
+                width_px = round((rect[2] - rect[0]) * dpi)
                 img_arr = np.reshape(img_data, (height_px, width_px, -1))
 
                 frame = Image.fromarray(img_arr)

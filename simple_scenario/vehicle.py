@@ -502,6 +502,15 @@ class Vehicle(Renderable):
         road.resolve_position(self._start_position)
         road.resolve_position(self._target_position)
 
+        for name, value in (
+            ("start_s", self._start_position["s"]),
+            ("start_t", self._start_position["t"]),
+            ("v0", self._v0),
+        ):
+            if value is None:
+                msg = f"Vehicle {self._vehicle_id}: {name} is missing, so the trajectory cannot be computed."
+                raise ValueError(msg)
+
         full_n_steps = self._n_steps_from_duration_dt(duration, dt)
         active_duration = self._duration if self._duration is not None else duration
         n_steps = self._n_steps_from_duration_dt(active_duration, dt)

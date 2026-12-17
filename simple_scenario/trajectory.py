@@ -123,7 +123,9 @@ class LanePath:
         # lanelet2 would count negative values from the end of the center line
         s = np.clip(np.atleast_1d(s).astype(float), 0, self.length)
         t = np.broadcast_to(np.asarray(t, dtype=float), s.shape)
-        return Road.from_frenet_to_cart(self._centerline, s, t)
+        x, y = Road.from_frenet_to_cart(self._centerline, s, t)
+        # Road returns scalars for arrays with one element
+        return np.atleast_1d(x), np.atleast_1d(y)
 
     def to_frenet(self, x: float, y: float) -> tuple[float, float]:
         return Road.from_cart_to_frenet(self._centerline, float(x), float(y))
@@ -136,7 +138,7 @@ class LanePath:
         s = np.clip(s, 0, self.length - ds)
         x0, y0 = self.to_cart(s, 0)
         x1, y1 = self.to_cart(s + ds, 0)
-        return np.atleast_1d(np.arctan2(y1 - y0, x1 - x0))
+        return np.arctan2(y1 - y0, x1 - x0)
 
 
 def compute_trajectory(
@@ -211,8 +213,9 @@ def compute_trajectory(
 
         # Switch to the target lane path right at the start of the lane change. From there on, it is long enough.
         # The lane path of the start lane may end before the lane change does.
+        (lc_start_x,), (lc_start_y,) = lane_path.to_cart(lc_start_s, start_t)
         lc_start_s_target, lc_start_t_target = target_lane_path.to_frenet(
-            *lane_path.to_cart(lc_start_s, start_t)
+            lc_start_x, lc_start_y
         )
         s_target = lc_start_s_target + (s[lc_start_step:] - lc_start_s)
         _check_stays_on_lane_path(target_lane_path, s_target, route_info)

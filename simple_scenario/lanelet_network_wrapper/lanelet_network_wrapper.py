@@ -56,9 +56,13 @@ class LaneletNetworkWrapper:
     @lru_cache(maxsize=100000)
     def find_lanelet_id_by_position(self, x: float, y: float) -> int:
         # Assumption: there are not overlapping lanelets
-        llt_id = self._lanelet_network.find_lanelet_by_position([[x, y]])[0][0]
+        llt_ids = self._lanelet_network.find_lanelet_by_position([[x, y]])[0]
 
-        return llt_id
+        if not llt_ids:
+            msg = f"The position is not on any lanelet (x: {x:.2f}, y: {y:.2f})."
+            raise ValueError(msg)
+
+        return llt_ids[0]
 
     def get_lanelet_by_id(self, llt_id: int) -> Lanelet:
         self._check_llt_id(llt_id)
@@ -331,7 +335,7 @@ class LaneletNetworkWrapper:
         self._check_llt_id(llt_id)
         self._check_1d_array(s_array)
 
-        frenet_cs = self._frenet_frames[llt_id]
+        frenet_cs = self._get_llt_frenet_frame(llt_id)
 
         tangents = np.array([frenet_cs.tangent(s) for s in s_array])
         tangent_headings = np.arctan2(tangents[:, 1], tangents[:, 0])

@@ -1,3 +1,5 @@
+from importlib.util import find_spec
+
 # Check extra availability
 # commonroad extra
 try:
@@ -11,9 +13,5 @@ except ModuleNotFoundError:
     CR_AVAILABLE = False
 
 # lxd extra
-try:
-    import lxd_io
-
-    LXD_AVAILABLE = True
-except ModuleNotFoundError:
-    LXD_AVAILABLE = False
+# Do not import it here, because lxd_io replaces the logging handlers of the application
+LXD_AVAILABLE = find_spec("lxd_io") is not None

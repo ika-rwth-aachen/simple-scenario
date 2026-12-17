@@ -1,3 +1,6 @@
+import pytest
+
+from lxml import etree
 from pathlib import Path
 
 from simple_scenario import Scenario
@@ -39,6 +42,30 @@ class TestOpenxExport:
         road = SyntheticRoad(3, 3.75, segments)
 
         road.save_opendrive_map(result_dir, "curved")
+
+    @pytest.mark.parametrize(
+        ("road_kwargs", "expected_max"), [({}, "120"), ({"speed_limit": 60}, "60")]
+    )
+    @pytest.mark.parametrize("curved", [False, True])
+    def test_odr_road_type_and_speed_limit(
+        self, tmp_path, curved, road_kwargs, expected_max
+    ):
+        segments = [StraightSegment(100)]
+        if curved:
+            segments += [ClothoidSegment(3), ArcSegment(1000)]
+
+        road = SyntheticRoad(3, 3.75, segments, **road_kwargs)
+
+        odr_path = road.save_opendrive_map(tmp_path, "road")
+        odr_road = etree.parse(str(odr_path)).getroot().find("road")
+
+        # The OpenDRIVE schema requires this order
+        assert [child.tag for child in odr_road][:3] == ["link", "type", "planView"]
+        (road_type,) = odr_road.findall("type")
+        assert dict(road_type.attrib) == {"s": "0", "type": "motorway"}
+        (speed,) = road_type
+        assert speed.tag == "speed"
+        assert dict(speed.attrib) == {"max": expected_max, "unit": "km/h"}
 
     def test_openx_export_a_example(self):
         """

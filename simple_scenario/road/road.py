@@ -180,7 +180,7 @@ class Road(Renderable):
 
         for i in range(x.shape[0]):
             arc = lanelet2.geometry.toArcCoordinates(
-                linestring2d, BasicPoint2d(x[0], y[0])
+                linestring2d, BasicPoint2d(x[i], y[i])
             )
 
             s[i] = arc.length

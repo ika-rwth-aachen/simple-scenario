@@ -185,3 +185,77 @@ class TestLaneChange:
         long = compute(straight_road, duration=10, **arguments)
 
         assert short.y == pytest.approx(long.y[:40])
+
+
+class TestHeading:
+    @staticmethod
+    def _angle_difference(a, b):
+        return np.angle(np.exp(1j * (np.asarray(a) - np.asarray(b))))
+
+    @pytest.mark.parametrize("direction", [0, 1])
+    def test_vy_follows_the_lane_in_curves(self, curved_road, direction):
+        arguments = {"start_lanelet_id": 1000, "start_s": 250, "v0": 20.0}
+        trajectory = compute(
+            curved_road,
+            lane_change=LaneChange(direction=direction, delay=2, **VY),
+            **arguments,
+        )
+        without_lane_change = compute(curved_road, **arguments)
+
+        assert np.abs(without_lane_change.heading).min() > 0.1
+        difference = self._angle_difference(
+            trajectory.heading, without_lane_change.heading
+        )
+        assert difference == pytest.approx(0, abs=0.005)
+
+    @pytest.mark.parametrize(
+        ("inverse_driving_direction", "expected"), [(False, 0), (True, np.pi)]
+    )
+    def test_vy_does_not_yaw_on_straight_road(
+        self, straight_road, inverse_driving_direction, expected
+    ):
+        trajectory = compute(
+            straight_road,
+            start_lanelet_id=1000,
+            start_s=300,
+            v0=20.0,
+            inverse_driving_direction=inverse_driving_direction,
+            lane_change=LaneChange(direction=1, delay=2, **VY),
+        )
+
+        assert trajectory.heading == pytest.approx(expected)
+
+    @pytest.mark.parametrize("road_heading", np.deg2rad([-135, -45, 0, 45, 135]))
+    @pytest.mark.parametrize("v0", [0.0, 10.0])
+    @pytest.mark.parametrize("inverse_driving_direction", [False, True])
+    @pytest.mark.parametrize("lc_type", ["polynomial", "vy"])
+    def test_follows_the_road_in_every_direction(
+        self, road_heading, v0, inverse_driving_direction, lc_type
+    ):
+        road = SyntheticRoad(
+            1, LANE_WIDTH, [StraightSegment(300, heading=road_heading)]
+        )
+        trajectory = compute(
+            road,
+            start_lanelet_id=1000,
+            start_s=150,
+            v0=v0,
+            inverse_driving_direction=inverse_driving_direction,
+            lane_change=LaneChange(type=lc_type),
+        )
+
+        expected = road_heading + (np.pi if inverse_driving_direction else 0)
+        difference = self._angle_difference(trajectory.heading, expected)
+        assert difference == pytest.approx(0, abs=1e-6)
+
+    def test_is_kept_when_the_vehicle_stops(self, curved_road):
+        trajectory = compute(
+            curved_road, start_lanelet_id=1000, start_s=250, v0=10.0, a0=-2
+        )
+
+        stopped = trajectory.v == 0
+        assert 0 < stopped.sum() < stopped.size
+        last_moving = np.where(~stopped)[0][-1]
+        assert trajectory.heading[stopped] == pytest.approx(
+            trajectory.heading[last_moving]
+        )

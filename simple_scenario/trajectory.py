@@ -20,6 +20,9 @@ if TYPE_CHECKING:
     from lanelet2.core import Lanelet
     from lanelet2.routing import Route, RoutingGraph
 
+# Slower vehicles are considered to stand still (in m/s)
+STANDSTILL_SPEED = 1e-2
+
 
 @dataclass(frozen=True)
 class Motion:
@@ -107,6 +110,16 @@ class LanePath:
     def to_frenet(self, x: float, y: float) -> tuple[float, float]:
         return Road.from_cart_to_frenet(self._centerline, float(x), float(y))
 
+    def heading(self, s: np.ndarray) -> np.ndarray:
+        """
+        Direction of the lane at s.
+        """
+        ds = min(0.5, self.length)
+        s = np.clip(s, 0, self.length - ds)
+        x0, y0 = self.to_cart(s, 0)
+        x1, y1 = self.to_cart(s + ds, 0)
+        return np.atleast_1d(np.arctan2(y1 - y0, x1 - x0))
+
 
 def compute_trajectory(
     road: Road,
@@ -155,6 +168,7 @@ def compute_trajectory(
             raise ValueError(msg)
 
         x, y = lane_path.to_cart(s, start_t)
+        lane_heading = lane_path.heading(s)
 
     else:
         # The route may contain the lane change at any position. The one of the vehicle is given by lane_change.
@@ -194,15 +208,21 @@ def compute_trajectory(
         x[lc_start_step:], y[lc_start_step:] = target_lane_path.to_cart(
             s_target, t_target
         )
+        lane_heading = np.concatenate(
+            (lane_path.heading(s[:lc_start_step]), target_lane_path.heading(s_target))
+        )
 
-    heading = _compute_heading(
-        x,
-        y,
-        lane_path=lane_path,
-        start_s=start_s,
-        motion=motion,
-        lane_change=lane_change,
-    )
+    if motion.inverse_driving_direction:
+        # Turn by 180 degrees, but stay within (-pi, pi]
+        lane_heading = np.where(
+            lane_heading > 0, lane_heading - np.pi, lane_heading + np.pi
+        )
+
+    if lane_change.direction != 0 and lane_change.type == "vy":
+        # The vehicle slides to the side without yawing
+        heading = lane_heading
+    else:
+        heading = _compute_heading_of_movement(x, y, lane_heading[0], dt)
 
     return Trajectory(x=x, y=y, heading=heading, v=speed_vector, a=acceleration_vector)
 
@@ -219,7 +239,7 @@ def _compute_motion(
 
     speed_vector = motion.v0 * np.ones((n_steps,))
     speed_vector[1:] = speed_vector[1:] + np.cumsum(acceleration_vector * dt)[:-1]
-    speed_vector[speed_vector < 1e-2] = 0.0
+    speed_vector[speed_vector < STANDSTILL_SPEED] = 0.0
 
     driving_direction = -1 if motion.inverse_driving_direction else 1
     distance_vector = np.zeros((n_steps,))
@@ -259,50 +279,25 @@ def _get_neighbour_lanelet(
     return neighbour
 
 
-def _compute_heading(
-    x: np.ndarray,
-    y: np.ndarray,
-    *,
-    lane_path: LanePath,
-    start_s: float,
-    motion: Motion,
-    lane_change: LaneChange,
+def _compute_heading_of_movement(
+    x: np.ndarray, y: np.ndarray, start_heading: float, dt: float
 ) -> np.ndarray:
-    # Heading, Assumption: Heading does not change in last time step
-    if lane_change.type == "vy":
-        if not motion.inverse_driving_direction:
-            heading = np.zeros_like(x)
-        else:
-            heading = np.pi * np.ones_like(x)
-    else:
-        # Get initial heading guess from the road
-        x_diff0, y_diff0 = lane_path.to_cart(np.array([start_s, start_s + 0.5]), 0)
-        initial_heading_guess = np.arctan2(np.diff(y_diff0), np.diff(x_diff0))
-        # Handle standstills (heading remains constant)
-        standstill = np.isclose(
-            np.diff(x, append=x[-1]) + np.diff(y, append=y[-1]), 0, atol=1e-3
-        )
-        if np.all(standstill):
-            heading = initial_heading_guess * np.ones_like(x)
-        else:
-            heading = np.arctan2(np.diff(y, append=y[-1]), np.diff(x, append=x[-1]))
+    """
+    Return the direction of the movement to the next time step.
 
-            standstill_start_idcs = np.where(
-                np.diff(standstill.astype(int), prepend=0) == 1
-            )[0]
-            standstill_end_idcs = np.where(
-                np.diff(standstill.astype(int), append=0) == -1
-            )[0]
-            for start_idx, end_idx in zip(
-                standstill_start_idcs, standstill_end_idcs, strict=True
-            ):
-                if start_idx == 0:
-                    value = initial_heading_guess
-                else:
-                    value = heading[start_idx - 1]
-                heading[start_idx : end_idx + 1] = value
+    While the vehicle stands still and at the last time step, the heading remains constant. start_heading is used until
+    the vehicle moves for the first time.
+    """
+    dx = np.diff(x, append=x[-1])
+    dy = np.diff(y, append=y[-1])
+    is_moving = np.hypot(dx, dy) > STANDSTILL_SPEED * dt
 
-    return heading
+    last_moving_step = np.maximum.accumulate(
+        np.where(is_moving, np.arange(x.shape[0]), -1)
+    )
+    return np.where(
+        last_moving_step >= 0, np.arctan2(dy, dx)[last_moving_step], start_heading
+    )
 
 
 def _compute_lateral_offset(

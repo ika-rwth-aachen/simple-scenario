@@ -81,3 +81,26 @@ class TestCommonroadInterface:
         )
         with pytest.raises(ValueError, match="needs v0"):
             scenario.save(tmp_path, mode="cr")
+
+    def test_lanelet_assignments(self):
+        """While changing lanes, the shape covers two lanelets, but the center only one."""
+        config = self._load_config("a_example.json")
+        config["vehicles"] = [
+            {
+                "vehicle_id": 0,
+                "start_lanelet_id": 1001,
+                "start_s": 150,
+                "start_t": 0,
+                "v0": 20.0,
+                "lc_direction": 1,
+                "lc_delay": 1,
+                "lc_duration": 4,
+            }
+        ]
+        cr_interface = Scenario.from_config(config).get_cr_interface()
+
+        prediction = cr_interface.scenario.dynamic_obstacles[0].prediction
+
+        step = 27
+        assert prediction.center_lanelet_assignment[step] == {1001}
+        assert prediction.shape_lanelet_assignment[step] == {1001, 1002}

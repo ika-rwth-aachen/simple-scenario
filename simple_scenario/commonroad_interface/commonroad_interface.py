@@ -274,8 +274,8 @@ class CommonroadInterface:
             prediction = TrajectoryPrediction(
                 trajectory=moving_object_trajectory,
                 shape=moving_object_shape,
-                center_lanelet_assignment=shape_lanelet_assignment,
-                shape_lanelet_assignment=center_lanelet_assignment,
+                center_lanelet_assignment=center_lanelet_assignment,
+                shape_lanelet_assignment=shape_lanelet_assignment,
             )
 
             moving_object_obstacle = DynamicObstacle(

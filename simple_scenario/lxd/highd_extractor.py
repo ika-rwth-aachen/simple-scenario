@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import numpy as np
 
+from dataclasses import dataclass
+from functools import partial
 from loguru import logger
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+    from lxd_io.recording import Recording
     from pathlib import Path
 
 from .. import CR_AVAILABLE, LXD_AVAILABLE
@@ -22,6 +25,42 @@ from .. import EgoConfiguration, Vehicle, Scenario
 from ..road import SyntheticRoad, PolylineSegment
 
 
+def _to_scenario_steps(
+    values: np.ndarray, track_start: int, n_steps: int
+) -> np.ndarray:
+    """
+    Shift the values of a track to the time steps of the scenario, with NaN where the track has no values.
+
+    track_start: Time step of the first value, may be negative
+    """
+    steps = track_start + np.arange(len(values))
+    is_in_scenario = (steps >= 0) & (steps < n_steps)
+
+    scenario_values = np.full(n_steps, np.nan)
+    scenario_values[steps[is_in_scenario]] = values[is_in_scenario]
+    return scenario_values
+
+
+@dataclass(frozen=True)
+class _HighdRoad:
+    """
+    One of the two roads of a highway.
+
+    goal_s: Position of the goal line along the ref_line in m
+    """
+
+    name: str
+    driving_direction: int
+    road: SyntheticRoad
+    goal_s: float
+    wrapper: LaneletNetworkWrapper
+
+    @property
+    def sign(self) -> int:
+        """Sign of speeds in the dataset, if a vehicle drives forward."""
+        return 1 if self.driving_direction == 2 else -1
+
+
 class HighdExtractor:
     def __init__(self, dataset_dir: str | Path) -> None:
         if not (CR_AVAILABLE and LXD_AVAILABLE):
@@ -30,12 +69,8 @@ class HighdExtractor:
 
         self._dataset = Dataset(dataset_dir)
 
-        self._lower_roads_per_recording = {}
-        self._lower_road_goal_positions_per_recording = {}
-        self._lower_road_wrappers_per_recording = {}
-        self._upper_roads_per_recording = {}
-        self._upper_road_goal_positions_per_recording = {}
-        self._upper_road_wrappers_per_recording = {}
+        # Roads by recording id and driving direction
+        self._roads = {}
 
         self._default_speed_limit = 130
         self._start_line_s = 500 + 50  # 500 m (because the road starts at -500 m)
@@ -90,107 +125,15 @@ class HighdExtractor:
 
             yield scenario_id, scenario, extraction_error_msg
 
-    def _extract_track_scenario(  # noqa: PLR0912
+    def _extract_track_scenario(
         self, recording_id: int, track_id: int
     ) -> tuple[str, Scenario | None, str | None]:
         recording = self._dataset.get_recording(recording_id)
-        recording_frames_array = np.array(
-            [*recording.frames, recording.frames[-1] + 1]
-        )  # append one frame, because in some recordings, the duration parameter seems to be off by 1 frame
-
-        # Speed limit for ADS is 130 km/h.
-        speed_limit = recording.get_meta_data("speedLimit")
-        if speed_limit == -1:
-            speed_limit = self._default_speed_limit
-        else:
-            speed_limit = round(speed_limit * 3.6)
-
-        # Create Road objects
-        if recording_id not in self._lower_roads_per_recording:
-            lower_road, lower_road_goal_position_s = (
-                self.create_road_from_highd_parameters(
-                    recording.get_meta_data("lowerLaneMarkings"),
-                    "lower",
-                    speed_limit=speed_limit,
-                )
-            )
-            upper_road, upper_road_goal_position_s = (
-                self.create_road_from_highd_parameters(
-                    recording.get_meta_data("upperLaneMarkings"),
-                    "upper",
-                    speed_limit=speed_limit,
-                )
-            )
-
-            # Create CR lanelet networks and wrap them
-            lower_road_wrapper = LaneletNetworkWrapper(
-                LaneletNetworkCreator(lower_road).lanelet_network
-            )
-            upper_road_wrapper = LaneletNetworkWrapper(
-                LaneletNetworkCreator(upper_road).lanelet_network
-            )
-
-            self._lower_roads_per_recording[recording_id] = lower_road
-            self._lower_road_goal_positions_per_recording[recording_id] = (
-                lower_road_goal_position_s
-            )
-            self._lower_road_wrappers_per_recording[recording_id] = lower_road_wrapper
-            self._upper_roads_per_recording[recording_id] = upper_road
-            self._upper_road_goal_positions_per_recording[recording_id] = (
-                upper_road_goal_position_s
-            )
-            self._upper_road_wrappers_per_recording[recording_id] = upper_road_wrapper
-        else:
-            lower_road = self._lower_roads_per_recording[recording_id]
-            lower_road_goal_position_s = self._lower_road_goal_positions_per_recording[
-                recording_id
-            ]
-            lower_road_wrapper = self._lower_road_wrappers_per_recording[recording_id]
-            upper_road = self._upper_roads_per_recording[recording_id]
-            upper_road_goal_position_s = self._upper_road_goal_positions_per_recording[
-                recording_id
-            ]
-            upper_road_wrapper = self._upper_road_wrappers_per_recording[recording_id]
-
         track = recording.get_track(track_id)
 
-        # -- Road --
-
-        # Find the relevant road (lower or upper)
-        local_trajectory = track.get_local_trajectory()
-        local_trajectory[:, -1] = -local_trajectory[
-            :, -1
-        ]  # Invert, because we want the y axis to point upwards (map is already flipped)
-
-        first_position_x = local_trajectory[0, 0]
-        first_position_y = local_trajectory[0, 1]
-
-        ego_driving_direction = track.get_meta_data("drivingDirection")
-        if ego_driving_direction == 1:
-            relevant_road_name = "upper"
-            relevant_road = upper_road
-            relevant_road_goal_position = upper_road_goal_position_s
-            relevant_wrapper = upper_road_wrapper
-        elif ego_driving_direction == 2:
-            relevant_road_name = "lower"
-            relevant_road = lower_road
-            relevant_road_goal_position = lower_road_goal_position_s
-            relevant_wrapper = lower_road_wrapper
-        else:
-            msg = f"drivingDirection should be 1 (upper road) or 2 (lower road), but not {ego_driving_direction}"
-            raise ValueError(msg)
-
-        scenario_id = f"highd_r{recording_id:02d}_t{track_id:05d}_{relevant_road_name}"
-
-        # Check whether it is starting before the start line and reaches the goal line
-        last_position_x = local_trajectory[-1, 0]
-        last_position_y = local_trajectory[-1, 1]
-        first_position_s = relevant_wrapper.from_cart_to_ref_frenet(
-            first_position_x, first_position_y
-        )[0]
-        last_position_s = relevant_wrapper.from_cart_to_ref_frenet(
-            last_position_x, last_position_y
-        )[0]
+        driving_direction = track.get_meta_data("drivingDirection")
+        road = self._get_road(recording, driving_direction)
+        scenario_id = f"highd_r{recording_id:02d}_t{track_id:05d}_{road.name}"
 
         # Remove trucks
         track_class = track.get_meta_data("class")
@@ -200,10 +143,13 @@ class HighdExtractor:
             )
             return scenario_id, None, "track_class_not_car"
 
-        if (
-            first_position_s > self._start_line_s
-            or last_position_s < relevant_road_goal_position
-        ):
+        # Check whether it is starting before the start line and reaches the goal line
+        trajectory = track.get_local_trajectory()
+        # Invert, because we want the y axis to point upwards (map is already flipped)
+        trajectory[:, -1] = -trajectory[:, -1]
+        s = road.wrapper.point_array_from_cart_to_ref_frenet(trajectory)[:, 0]
+
+        if s[0] > self._start_line_s or s[-1] < road.goal_s:
             logger.info(
                 f"Recording {recording_id:02d}: Skip track (id={track_id}), because it is too short."
             )
@@ -211,183 +157,132 @@ class HighdExtractor:
 
         logger.info(f"Extract simple scenario for track {track_id:05d}")
 
-        # -- EgoConfiguration --
-        # Create the ego configuration; starting point of the ego is the moment it crosses the start_line
-        ego_ref_frenet = relevant_wrapper.point_array_from_cart_to_ref_frenet(
-            local_trajectory
+        # The scenario starts at the moment the ego vehicle crosses the start line
+        ego_start_idx = np.flatnonzero(s > self._start_line_s)[0]
+        ego_end_idx = np.flatnonzero(s > road.goal_s)[0]
+        # Increase duration by 25% (distance is reduced from 400 to 300 meters, 25%)
+        n_steps = int(np.ceil((ego_end_idx - ego_start_idx + 1) * 1.25))
+
+        ego_start_position = trajectory[ego_start_idx]
+        ego_start_llt_id = road.wrapper.find_lanelet_id_by_position(*ego_start_position)
+        ego_start_llt_s, ego_start_llt_t = road.wrapper.from_cart_to_llt_frenet(
+            ego_start_llt_id, *ego_start_position
         )
-
-        ego_start_idx = np.where(ego_ref_frenet[:, 0] > self._start_line_s)[0][0]
-        ego_end_idx = np.where(ego_ref_frenet[:, 0] > relevant_road_goal_position)[0][0]
-
-        ego_start_position_x = local_trajectory[ego_start_idx, 0]
-        ego_start_position_y = local_trajectory[ego_start_idx, 1]
-        ego_start_llt_id = relevant_wrapper.find_lanelet_id_by_position(
-            ego_start_position_x, ego_start_position_y
-        )
-
-        ego_start_llt_s, ego_start_llt_t = relevant_wrapper.from_cart_to_llt_frenet(
-            ego_start_llt_id, ego_start_position_x, ego_start_position_y
-        )
-
-        ego_v = track.get_data("xVelocity")
-        if relevant_road_name == "upper":
-            ego_v = -ego_v
-
-        ego_start_v = ego_v[ego_start_idx]
-
         ego_configuration = EgoConfiguration(
             start_lanelet_id=ego_start_llt_id,
             start_s=ego_start_llt_s,
             start_t=ego_start_llt_t,
-            v0=ego_start_v,
-            target_s=lower_road_goal_position_s,
+            v0=road.sign * track.get_data("xVelocity")[ego_start_idx],
+            target_s=road.goal_s,
             target_t=0,
         )
 
-        # -- Vehicles --
-        vehicles = []
-
-        # Find frames that belong to ego_start_idx and ego_end_idx
-        # From ego local to global frame
-        initial_frame = track.get_meta_data("initialFrame")
-        scenario_start_frame = initial_frame + ego_start_idx
-        scenario_end_frame = initial_frame + ego_end_idx
-        n_steps_reference = scenario_end_frame - scenario_start_frame + 1
-        # Increase duration by 25% (distance is reduced from 400 to 300 meters, 25%)
-        n_steps = int(np.ceil(n_steps_reference * 1.25))
-        scenario_lifetime = np.zeros_like(recording_frames_array, dtype=bool)
-        # The frames are not the indices of the frames array, because for highD, the first frame is 1 (and not 0)
-        scenario_start_frame_idx = np.where(
-            recording_frames_array == scenario_start_frame
-        )[0][0]
-        scenario_end_frame_idx = np.where(recording_frames_array == scenario_end_frame)[
-            0
-        ][0]
-        scenario_lifetime[
-            scenario_start_frame_idx : scenario_end_frame_idx + n_steps + 1
-        ] = 1
-
-        # Create Vehicle objects
-        other_relevant_track_ids_ = []
-        for frame in range(scenario_start_frame, scenario_end_frame + 1):
-            other_relevant_track_ids_.extend(recording.get_track_ids_at_frame(frame))
-        other_relevant_track_ids = sorted(set(other_relevant_track_ids_))
-
-        cur_vehicle_id = 1000
-        for other_track_id in other_relevant_track_ids:
-            # Skip ego vehicle
-            if other_track_id == track_id:
-                continue
-
-            other_track = recording.get_track(other_track_id)
-
-            if other_track.get_meta_data("drivingDirection") != ego_driving_direction:
-                continue
-
-            # The other_track is maybe not present for the complete duration!
-            # Append / prepend np.nan for unknown states
-            other_track_initial_frame = other_track.get_meta_data("initialFrame")
-            other_track_final_frame = other_track.get_meta_data("finalFrame")
-            other_track_lifetime = np.zeros_like(recording_frames_array, dtype=bool)
-            # The frames are not the indices of the frames array, because for highD, the first frame is 1 (and not 0)
-            other_track_initial_frame_idx = np.where(
-                recording_frames_array == other_track_initial_frame
-            )[0][0]
-            other_track_final_frame_idx = np.where(
-                recording_frames_array == other_track_final_frame
-            )[0][0]
-            other_track_lifetime[
-                other_track_initial_frame_idx : other_track_final_frame_idx + 1
-            ] = 1
-
-            other_track_length = other_track.get_meta_data("width")
-            other_track_width = other_track.get_meta_data("height")
-            other_track_x = other_track.get_data("x") + other_track_length / 2
-            other_track_y = -(other_track.get_data("y") + other_track_width / 2)
-            other_track_v = other_track.get_data("xVelocity")
-            other_track_a = other_track.get_data("xAcceleration")
-            other_track_heading = np.zeros_like(other_track_a)
-            if relevant_road_name == "upper":
-                other_track_v = -other_track_v
-                other_track_a = -other_track_a
-                other_track_heading += np.pi
-
-            # Arrays for the whole recording lifetime
-            other_track_x_whole_recording = np.nan * np.ones_like(
-                recording_frames_array
-            )
-            other_track_x_whole_recording[other_track_lifetime] = other_track_x
-            other_track_y_whole_recording = np.nan * np.ones_like(
-                recording_frames_array
-            )
-            other_track_y_whole_recording[other_track_lifetime] = other_track_y
-            other_track_v_whole_recording = np.nan * np.ones_like(
-                recording_frames_array
-            )
-            other_track_v_whole_recording[other_track_lifetime] = other_track_v
-            other_track_a_whole_recording = np.nan * np.ones_like(
-                recording_frames_array
-            )
-            other_track_a_whole_recording[other_track_lifetime] = other_track_a
-            other_track_heading_whole_recording = np.nan * np.ones_like(
-                recording_frames_array
-            )
-            other_track_heading_whole_recording[other_track_lifetime] = (
-                other_track_heading
-            )
-
-            # Take only the part that is in the scenario
-            other_track_x_during_scenario = other_track_x_whole_recording[
-                scenario_lifetime
-            ]
-            other_track_y_during_scenario = other_track_y_whole_recording[
-                scenario_lifetime
-            ]
-            other_track_v_during_scenario = other_track_v_whole_recording[
-                scenario_lifetime
-            ]
-            other_track_a_during_scenario = other_track_a_whole_recording[
-                scenario_lifetime
-            ]
-            other_track_heading_during_scenario = other_track_heading_whole_recording[
-                scenario_lifetime
-            ]
-
-            # Need at least two time steps with non-nan values
-            if np.count_nonzero(~np.isnan(other_track_x_during_scenario)) < 2:
-                continue
-
-            vehicle_id = cur_vehicle_id
-
-            other_vehicle = Vehicle.from_data(
-                vehicle_id=vehicle_id,
-                x=other_track_x_during_scenario,
-                y=other_track_y_during_scenario,
-                heading=other_track_heading_during_scenario,
-                v=other_track_v_during_scenario,
-                a=other_track_a_during_scenario,
-                vehicle_type_name="custom",
-                length=other_track_length,
-                width=other_track_width,
-            )
-            vehicles.append(other_vehicle)
-            cur_vehicle_id += 1
-
         dt = 1 / recording.get_meta_data("frameRate")
-        duration = n_steps * dt
 
         scenario = Scenario(
             scenario_id,
-            relevant_road.copy(),
+            road.road.copy(),
             ego_configuration,
-            vehicles,
+            self._extract_vehicles(
+                recording,
+                track_id,
+                road,
+                first_frame=track.get_meta_data("initialFrame") + ego_start_idx,
+                n_steps=n_steps,
+            ),
             from_data=True,
-            duration=duration,
+            duration=n_steps * dt,
             dt=dt,
         )
 
         return scenario_id, scenario, None
+
+    def _get_road(self, recording: Recording, driving_direction: int) -> _HighdRoad:
+        names = {1: "upper", 2: "lower"}
+        if driving_direction not in names:
+            msg = f"drivingDirection should be 1 (upper road) or 2 (lower road), but not {driving_direction}"
+            raise ValueError(msg)
+
+        key = (recording.id, driving_direction)
+        if key not in self._roads:
+            name = names[driving_direction]
+
+            # Speed limit for ADS is 130 km/h.
+            speed_limit = recording.get_meta_data("speedLimit")
+            if speed_limit == -1:
+                speed_limit = self._default_speed_limit
+            else:
+                speed_limit = round(speed_limit * 3.6)
+
+            road, goal_s = self.create_road_from_highd_parameters(
+                recording.get_meta_data(f"{name}LaneMarkings"),
+                name,
+                speed_limit=speed_limit,
+            )
+            self._roads[key] = _HighdRoad(
+                name=name,
+                driving_direction=driving_direction,
+                road=road,
+                goal_s=goal_s,
+                wrapper=LaneletNetworkWrapper(
+                    LaneletNetworkCreator(road).lanelet_network
+                ),
+            )
+
+        return self._roads[key]
+
+    @staticmethod
+    def _extract_vehicles(
+        recording: Recording,
+        ego_track_id: int,
+        road: _HighdRoad,
+        *,
+        first_frame: int,
+        n_steps: int,
+    ) -> list[Vehicle]:
+        """
+        Extract all vehicles that drive in the direction of the ego vehicle during the scenario.
+        """
+        vehicles = []
+
+        for track_id in sorted(recording.track_ids):
+            track = recording.get_track(track_id)
+            track_start = track.get_meta_data("initialFrame") - first_frame
+            track_end = track.get_meta_data("finalFrame") - first_frame + 1
+            n_common_steps = min(track_end, n_steps) - max(track_start, 0)
+
+            if (
+                track_id == ego_track_id
+                or track.get_meta_data("drivingDirection") != road.driving_direction
+                # Need at least two time steps
+                or n_common_steps < 2
+            ):
+                continue
+
+            to_scenario_steps = partial(
+                _to_scenario_steps, track_start=track_start, n_steps=n_steps
+            )
+
+            length = track.get_meta_data("width")
+            width = track.get_meta_data("height")
+            x = track.get_data("x") + length / 2
+            heading = 0.0 if road.sign == 1 else np.pi
+
+            vehicles.append(
+                Vehicle.from_data(
+                    vehicle_id=1000 + len(vehicles),
+                    x=to_scenario_steps(x),
+                    y=to_scenario_steps(-(track.get_data("y") + width / 2)),
+                    heading=to_scenario_steps(np.full(len(x), heading)),
+                    v=to_scenario_steps(road.sign * track.get_data("xVelocity")),
+                    a=to_scenario_steps(road.sign * track.get_data("xAcceleration")),
+                    vehicle_type_name="custom",
+                    length=length,
+                    width=width,
+                )
+            )
+
+        return vehicles
 
     def create_road_from_highd_parameters(
         self,

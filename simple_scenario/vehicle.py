@@ -249,10 +249,13 @@ class Vehicle(StartAndTarget, Renderable):
             msg = "All data arrays must have same shape"
             raise ValueError(msg)
 
+        # The vehicle may appear later
+        first_step = np.argmax(~np.isnan(x))
+
         vehicle = Vehicle(
             vehicle_id=vehicle_id,
-            v0=v[0],
-            a0=a[0],
+            v0=v[first_step],
+            a0=a[first_step],
             vehicle_type_name=vehicle_type_name,
             length=length,
             width=width,

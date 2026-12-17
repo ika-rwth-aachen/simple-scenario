@@ -59,6 +59,20 @@ class LaneChange:
     type: str = "polynomial"
     vy: float = 0
 
+    def __post_init__(self) -> None:
+        if self.direction == 0:
+            return
+
+        if self.type == "vy" and self.vy <= 0:
+            msg = (
+                f"vy must be positive for a lane change of type 'vy', but is {self.vy}."
+            )
+            raise ValueError(msg)
+
+        if self.type == "polynomial" and self.duration <= 0:
+            msg = f"duration must be positive for a lane change of type 'polynomial', but is {self.duration}."
+            raise ValueError(msg)
+
 
 @dataclass(frozen=True)
 class Trajectory:
@@ -95,6 +109,10 @@ class LanePath:
     def length(self) -> float:
         return self._lanelet_end_s[-1]
 
+    def contains(self, s: np.ndarray | float) -> bool:
+        tolerance = 1e-6
+        return bool(np.min(s) >= -tolerance and np.max(s) <= self.length + tolerance)
+
     def lanelet_at(self, s: float) -> Lanelet:
         index = np.searchsorted(self._lanelet_end_s, s, side="right")
         return self._lanelets[min(index, len(self._lanelets) - 1)]
@@ -102,9 +120,9 @@ class LanePath:
     def to_cart(
         self, s: np.ndarray | float, t: np.ndarray | float
     ) -> tuple[np.ndarray, np.ndarray]:
-        s, t = np.broadcast_arrays(
-            np.atleast_1d(s).astype(float), np.atleast_1d(t).astype(float)
-        )
+        # lanelet2 would count negative values from the end of the center line
+        s = np.clip(np.atleast_1d(s).astype(float), 0, self.length)
+        t = np.broadcast_to(np.asarray(t, dtype=float), s.shape)
         return Road.from_frenet_to_cart(self._centerline, s, t)
 
     def to_frenet(self, x: float, y: float) -> tuple[float, float]:
@@ -163,9 +181,7 @@ def compute_trajectory(
 
     if lane_change.direction == 0:
         lane_path = _create_lane_path_towards_target(route, start_lanelet)
-        if s[-1] > lane_path.length:
-            msg = f"The vehicle is reaching the end of the given path. {route_info}"
-            raise ValueError(msg)
+        _check_stays_on_lane_path(lane_path, s, route_info)
 
         x, y = lane_path.to_cart(s, start_t)
         lane_heading = lane_path.heading(s)
@@ -175,17 +191,23 @@ def compute_trajectory(
         lane_path = LanePath(route.remainingLane(start_lanelet))
 
         lc_start_step = int(lane_change.delay / dt)
+        if lc_start_step >= n_steps:
+            msg = f"The lane change starts after {lane_change.delay}s, which is after the end of the trajectory ({n_steps * dt:g}s)."
+            raise ValueError(msg)
+
         lc_start_s = s[lc_start_step]
-        if lc_start_s > lane_path.length:
+        if not lane_path.contains(s[: lc_start_step + 1]):
             msg = f"Path up to lane change position is not long enough. {route_info}"
             raise ValueError(msg)
 
         lc_lanelet = _get_neighbour_lanelet(
             routing_graph, lane_path.lanelet_at(lc_start_s), lane_change
         )
-        target_lane_path = _create_lane_path_towards_target(
-            routing_graph.getRoute(lc_lanelet, target_lanelet), lc_lanelet
-        )
+        lc_route = routing_graph.getRoute(lc_lanelet, target_lanelet)
+        if lc_route is None:
+            msg = f"No valid route found after the lane change to lanelet {lc_lanelet.id}. {route_info}"
+            raise ValueError(msg)
+        target_lane_path = _create_lane_path_towards_target(lc_route, lc_lanelet)
 
         # Switch to the target lane path right at the start of the lane change. From there on, it is long enough.
         # The lane path of the start lane may end before the lane change does.
@@ -193,9 +215,7 @@ def compute_trajectory(
             *lane_path.to_cart(lc_start_s, start_t)
         )
         s_target = lc_start_s_target + (s[lc_start_step:] - lc_start_s)
-        if s_target[-1] > target_lane_path.length:
-            msg = f"The vehicle is reaching the end of the given path. {route_info}"
-            raise ValueError(msg)
+        _check_stays_on_lane_path(target_lane_path, s_target, route_info)
 
         elapsed_time = np.arange(n_steps - lc_start_step) * dt
         t_target = _compute_lateral_offset(lane_change, lc_start_t_target, elapsed_time)
@@ -261,6 +281,15 @@ def _create_lane_path_towards_target(route: Route, lanelet: Lanelet) -> LanePath
     Follow the shortest path of the route, but stop where it changes the lane.
     """
     return LanePath(route.shortestPath().getRemainingLane(lanelet))
+
+
+def _check_stays_on_lane_path(
+    lane_path: LanePath, s: np.ndarray, route_info: str
+) -> None:
+    if not lane_path.contains(s):
+        end = "start" if np.min(s) < 0 else "end"
+        msg = f"The vehicle is reaching the {end} of the given path. {route_info}"
+        raise ValueError(msg)
 
 
 def _get_neighbour_lanelet(

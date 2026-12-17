@@ -1,7 +1,17 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
+
+from lanelet2.core import (
+    AttributeMap,
+    Lanelet,
+    LineString3d,
+    Point3d,
+    createMapFromLanelets,
+    getId,
+)
 
 from simple_scenario.road import (
     ArcSegment,
@@ -259,3 +269,118 @@ class TestHeading:
         assert trajectory.heading[stopped] == pytest.approx(
             trajectory.heading[last_moving]
         )
+
+
+class TestInvalidTrajectory:
+    LC_TYPES = pytest.mark.parametrize("lc_type", [POLYNOMIAL, VY])
+
+    @pytest.mark.parametrize(
+        ("start_s", "inverse_driving_direction", "match"),
+        [
+            (500, False, "reaching the end of the given path"),
+            (100, True, "reaching the start of the given path"),
+        ],
+    )
+    @pytest.mark.parametrize("direction", [0, 1])
+    def test_leaves_the_lane_path(
+        self, straight_road, *, start_s, inverse_driving_direction, match, direction
+    ):
+        with pytest.raises(ValueError, match=match):
+            compute(
+                straight_road,
+                start_lanelet_id=1000,
+                start_s=start_s,
+                v0=20.0,
+                inverse_driving_direction=inverse_driving_direction,
+                lane_change=LaneChange(direction=direction, delay=2),
+            )
+
+    @pytest.mark.parametrize(
+        ("start_s", "inverse_driving_direction"), [(580, False), (20, True)]
+    )
+    def test_leaves_the_lane_path_before_the_lane_change(
+        self, straight_road, start_s, inverse_driving_direction
+    ):
+        with pytest.raises(ValueError, match="up to lane change position"):
+            compute(
+                straight_road,
+                start_lanelet_id=1000,
+                start_s=start_s,
+                v0=20.0,
+                inverse_driving_direction=inverse_driving_direction,
+                lane_change=LaneChange(direction=1, delay=2),
+            )
+
+    @LC_TYPES
+    def test_lane_change_after_the_end(self, straight_road, lc_type):
+        with pytest.raises(ValueError, match="after the end of the trajectory"):
+            compute(
+                straight_road,
+                duration=2,
+                start_lanelet_id=1000,
+                start_s=10,
+                v0=20.0,
+                lane_change=LaneChange(direction=1, delay=2, **lc_type),
+            )
+
+    def test_no_route_after_the_lane_change(self):
+        def line(y, subtype):
+            return LineString3d(
+                getId(),
+                [Point3d(getId(), x, y, 0) for x in (0, 300)],
+                AttributeMap({"type": "line_thin", "subtype": subtype}),
+            )
+
+        # The line in the middle can only be crossed from the right to the left
+        left, middle, right = (
+            line(6, "solid"),
+            line(3, "solid_dashed"),
+            line(0, "solid"),
+        )
+        attributes = AttributeMap(
+            {"type": "lanelet", "subtype": "highway", "location": "nonurban"}
+        )
+        lanelet_map = createMapFromLanelets(
+            [
+                Lanelet(1, middle, right, attributes),
+                Lanelet(2, left, middle, attributes),
+            ]
+        )
+        arguments = {
+            "road": SimpleNamespace(lanelet_map=lanelet_map),
+            "start_lanelet_id": 1,
+            "start_s": 10,
+            "v0": 20.0,
+            "lane_change": LaneChange(direction=1, delay=2),
+        }
+
+        # By default, the target is the start lanelet
+        with pytest.raises(ValueError, match="No valid route found after the lane"):
+            compute(**arguments)
+
+        assert compute(**arguments, target_lanelet_id=2).y[-1] == pytest.approx(4.5)
+
+    def test_no_neighbour_lane(self, straight_road):
+        with pytest.raises(ValueError, match="No valid neighbour lanelet"):
+            compute(
+                straight_road,
+                start_lanelet_id=1000,
+                start_s=10,
+                v0=20.0,
+                lane_change=LaneChange(direction=-1, delay=2),
+            )
+
+    @pytest.mark.parametrize(
+        ("arguments", "match"),
+        [
+            ({"type": "vy", "vy": 0}, "vy must be positive"),
+            ({"type": "vy", "vy": -1}, "vy must be positive"),
+            ({"type": "polynomial", "duration": 0}, "duration must be positive"),
+        ],
+    )
+    def test_invalid_lane_change(self, arguments, match):
+        with pytest.raises(ValueError, match=match):
+            LaneChange(direction=1, **arguments)
+
+        # The values are not used without a lane change
+        LaneChange(direction=0, **arguments)

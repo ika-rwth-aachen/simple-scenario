@@ -90,9 +90,9 @@ class Vehicle(Renderable):
         a_profile: How the acceleration changes over time
         lc_direction: Direction of lane change. 0: no lane change, 1: left, -1: right
         lc_delay: Time to wait before lane change
-        lc_duration: Time the lane change takes to be completed
-        lc_type: How the lc is done
-        lc_vy: Only used if lc_type is "vy"
+        lc_duration: Time the lane change takes to be completed, only used if lc_type is "polynomial"
+        lc_type: How the lc is done. "polynomial": smooth movement, "vy": constant lateral speed without yawing
+        lc_vy: Lateral speed in m/s, only used if lc_type is "vy"
         inverse_driving_direction: If True, the vehicle is driving in the opposite direction
         vehicle_type_name: Type of the vehicle
         length: Length of the vehicle, only used if vehicle_type_name is "custom"

@@ -134,6 +134,13 @@ class TestVehicle:
             vehicle.render(ax)
             road.render(ax)
 
+    def test_invalid_trajectory_names_the_vehicle(self):
+        vehicle = Vehicle(7, start_lanelet_id=1000, start_s=250, start_t=0, v0=20)
+        road = SyntheticRoad(3, 3.75, [StraightSegment(300)])
+
+        with pytest.raises(ValueError, match="Vehicle 7: The vehicle is reaching"):
+            vehicle.compile(road, 10, 0.1)
+
 
 if __name__ == "__main__":
     tester = TestVehicle()

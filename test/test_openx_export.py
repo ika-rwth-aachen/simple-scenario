@@ -118,6 +118,39 @@ class TestOpenxExport:
 
         scenario.save(result_dir, mode="openx")
 
+    def test_map_reference_is_saved(self, tmp_path):
+        config = Scenario.from_x(self.DATA_DIR / "a_example.json").config
+        scenario = Scenario.from_config(
+            {**config, "reference_to_map": Path("maps/town.xodr")}
+        )
+        scenario.save(tmp_path, "openx")
+        scenario.save(tmp_path, "config")
+
+        assert self._get_road_file(tmp_path / "a_example.xosc") == "maps/town.xodr"
+        loaded = Scenario.from_x(tmp_path / "a_example.json")
+        assert loaded.config["reference_to_map"] == "maps/town.xodr"
+
+    @pytest.mark.parametrize("reference_to_map", [None, "Town10HD"])
+    def test_save_without_opendrive(self, tmp_path, reference_to_map):
+        """OpenSCENARIO always needs a road, so OpenDRIVE is only left out with a reference."""
+        config = Scenario.from_x(self.DATA_DIR / "a_example.json").config
+        scenario = Scenario.from_config(
+            {**config, "reference_to_map": reference_to_map}
+        )
+        scenario.save([tmp_path, None], "openx")
+
+        road_file = self._get_road_file(tmp_path / "a_example.xosc")
+        if reference_to_map is None:
+            assert Path(road_file) == tmp_path / "a_example.xodr"
+            assert Path(road_file).exists()
+        else:
+            assert road_file == reference_to_map
+            assert list(tmp_path.iterdir()) == [tmp_path / "a_example.xosc"]
+
+    @staticmethod
+    def _get_road_file(xosc_file: Path) -> str:
+        return etree.parse(str(xosc_file)).find("RoadNetwork/LogicFile").get("filepath")
+
 
 if __name__ == "__main__":
     tester = TestOpenxExport()

@@ -14,17 +14,19 @@ Scenario.save(mode="openx", result_dir="output/")
 
 To handle the files independently, pass a list with two elements to `result_dir`. The order is strictly defined:
 
-- **Index 0:** Path for OpenSCENARIO
-- **Index 1:** Path for OpenDRIVE
+- **Index 0:** Directory for OpenSCENARIO
+- **Index 1:** Directory for OpenDRIVE
+
+The files are named after the ID of the scenario.
 
 To suppress the generation of a specific file type set its corresponding list entry to `None`.
 
 ```python
-# Index 0 = OpenSCENARIO path, Index 1 = OpenDRIVE path
-Scenario.save(mode="openx", result_dir=["/scenarios/town.xosc", "/maps/town.xodr"])
+# Index 0 = OpenSCENARIO directory, Index 1 = OpenDRIVE directory
+Scenario.save(mode="openx", result_dir=["scenarios/", "maps/"])
 ```
 
 ```python
 # Index 0 is set to None, so the OpenSCENARIO file is not generated
-Scenario.save(mode="openx", result_dir=[None, "/maps/town.xodr"])
+Scenario.save(mode="openx", result_dir=[None, "maps/"])
 ```

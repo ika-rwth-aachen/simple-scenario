@@ -441,6 +441,10 @@ class TestScenario:
         # Check feasibility
         self._check_feasible(scenario)
 
+    def test_load_from_x_unknown_file_type(self):
+        with pytest.raises(ValueError, match=r"\.yaml"):
+            Scenario.from_x("scenario.yaml")
+
     def test_load_from_x_cr_xml(self):
         result_dir = self.RESULT_DIR / "test_load_from_x_cr_xml"
         result_dir.mkdir(exist_ok=True)

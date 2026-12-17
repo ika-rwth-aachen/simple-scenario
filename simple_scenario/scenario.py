@@ -115,9 +115,10 @@ class Scenario(Renderable):
 
         self._initialized_from_data = from_data
 
-        self._is_feasible = None
+        # Results of is_feasible() for each combination of checks
+        self._is_feasible = {}
         if check_feasibility:
-            self._is_feasible = self.check_feasibility()
+            self.is_feasible()
 
     def __str__(self) -> str:
         return f"<Scenario {self._scenario_id} ({self._duration:.2f}s, dt: {self._dt:.2f}s, {len(self._vehicles)} vehicles)>"
@@ -600,11 +601,10 @@ class Scenario(Renderable):
     def is_feasible(
         self, check_trajectories: bool = True, check_collision: bool = True
     ) -> bool:
-        if self._is_feasible is None:
-            self._is_feasible = self.check_feasibility(
-                check_trajectories, check_collision
-            )
-        return self._is_feasible
+        checks = (check_trajectories, check_collision)
+        if checks not in self._is_feasible:
+            self._is_feasible[checks] = self.check_feasibility(*checks)
+        return self._is_feasible[checks]
 
     def check_feasibility(  # noqa: PLR0912
         self, check_trajectories: bool = True, check_collision: bool = True
@@ -695,15 +695,9 @@ class Scenario(Renderable):
                 # Create collision objects
                 collision_objs = []
                 for do in cr_scenario.dynamic_obstacles:
-                    if timestep == 0:
-                        state = do.initial_state
-                    elif (
-                        do.prediction.initial_time_step
-                        <= timestep
-                        <= do.prediction.final_time_step
-                    ):
-                        state = do.prediction.trajectory.state_at_time_step(timestep)
-                    else:
+                    # Vehicles may appear later or disappear earlier
+                    state = do.state_at_time(timestep)
+                    if state is None:
                         continue
 
                     collision_obj = pycrcc.RectOBB(
@@ -715,15 +709,15 @@ class Scenario(Renderable):
                     )
                     collision_objs.append(collision_obj)
 
-                for collision_obj in collision_objs:
-                    # Check road collisiion
-                    if timestep == 0:
-                        is_offroad = not obb_enclosure_polygons_static(
-                            road_inclusion_polygon_group, collision_obj
-                        )
-
-                    is_offroad = is_offroad or road_boundary_collision_object.collide(
+                    # From then on, vehicles have to cross the road boundary to leave the road
+                    is_first_timestep = timestep == do.initial_state.time_step
+                    is_offroad = road_boundary_collision_object.collide(
                         collision_obj
+                    ) or (
+                        is_first_timestep
+                        and not obb_enclosure_polygons_static(
+                            road_inclusion_polygon_group, collision_obj
+                        )[0]
                     )
 
                     if is_offroad:
@@ -731,6 +725,7 @@ class Scenario(Renderable):
                         logger.error(msg)
                         return False
 
+                for collision_obj in collision_objs:
                     # Check vehicle collision
 
                     for other_collision_obj in collision_objs:

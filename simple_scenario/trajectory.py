@@ -9,12 +9,16 @@ import lanelet2.geometry
 import numpy as np
 
 from dataclasses import dataclass
+from lanelet2.core import LaneletSequence
 from typing import TYPE_CHECKING
 
 from .road.road import Road
 
 if TYPE_CHECKING:
-    from lanelet2.core import LaneletMap
+    from collections.abc import Iterable
+
+    from lanelet2.core import Lanelet
+    from lanelet2.routing import Route, RoutingGraph
 
 
 @dataclass(frozen=True)
@@ -66,7 +70,45 @@ class Trajectory:
     a: np.ndarray
 
 
-def compute_trajectory(  # noqa: PLR0912
+class LanePath:
+    """
+    Consecutive lanelets of one lane.
+
+    s and t always refer to the center line of the whole path, never to the one of a single lanelet. A position has
+    different coordinates on two lane paths, so convert it via x, y when switching between them.
+    """
+
+    def __init__(self, lanelets: Iterable[Lanelet]) -> None:
+        self._lanelets = list(lanelets)
+        self._centerline = LaneletSequence(self._lanelets).centerline
+        self._lanelet_end_s = np.cumsum(
+            [
+                lanelet2.geometry.length(lanelet2.geometry.to2D(lanelet.centerline))
+                for lanelet in self._lanelets
+            ]
+        )
+
+    @property
+    def length(self) -> float:
+        return self._lanelet_end_s[-1]
+
+    def lanelet_at(self, s: float) -> Lanelet:
+        index = np.searchsorted(self._lanelet_end_s, s, side="right")
+        return self._lanelets[min(index, len(self._lanelets) - 1)]
+
+    def to_cart(
+        self, s: np.ndarray | float, t: np.ndarray | float
+    ) -> tuple[np.ndarray, np.ndarray]:
+        s, t = np.broadcast_arrays(
+            np.atleast_1d(s).astype(float), np.atleast_1d(t).astype(float)
+        )
+        return Road.from_frenet_to_cart(self._centerline, s, t)
+
+    def to_frenet(self, x: float, y: float) -> tuple[float, float]:
+        return Road.from_cart_to_frenet(self._centerline, float(x), float(y))
+
+
+def compute_trajectory(
     road: Road,
     *,
     start_lanelet_id: int,
@@ -83,251 +125,158 @@ def compute_trajectory(  # noqa: PLR0912
 
     target_lanelet_id: The lanelet the vehicle is heading for, if None, start_lanelet_id is used.
     n_steps: Number of time steps of the trajectory, at least 1
+
+    During a lane change, the vehicle covers its distance along the center line of the target lane.
     """
 
-    # a
-    acceleration_vector = _compute_acceleration(motion, n_steps, dt)
-    speed_change_vector = acceleration_vector * dt
+    if target_lanelet_id is None:
+        target_lanelet_id = start_lanelet_id
 
-    # v
-    speed_vector = motion.v0 * np.ones_like(speed_change_vector)
-    speed_vector[1:] = speed_vector[1:] + np.cumsum(speed_change_vector)[:-1]
-    speed_vector[speed_vector < 1e-2] = 0.0
+    route_info = f"Please check the route (lanelet_id: {start_lanelet_id} -> target_lanelet_id: {target_lanelet_id})."
 
-    # s
-    driving_direction = -1 if motion.inverse_driving_direction else 1
-    lon_position_change_vector = driving_direction * speed_vector * dt
-    lon_position_vector = start_s * np.ones_like(speed_change_vector)
-    lon_position_vector[1:] = (
-        lon_position_vector[1:] + np.cumsum(lon_position_change_vector)[:-1]
+    acceleration_vector, speed_vector, distance_vector = _compute_motion(
+        motion, n_steps, dt
     )
 
-    # t
-    lat_offset_vector = start_t * np.ones((n_steps,))
-
-    # -- Determine route --
-    source_lanelet = road.lanelet_map.laneletLayer[start_lanelet_id]
-    if target_lanelet_id is not None:
-        target_lanelet = road.lanelet_map.laneletLayer[target_lanelet_id]
-    else:
-        target_lanelet = source_lanelet
-
-    # Establish routing_graph, route without lane changes, get shortest path and transform it into a lanelet_sequence
-    routing_graph = lanelet2.routing.RoutingGraph(
-        road.lanelet_map, _create_traffic_rules()
-    )
-    route = routing_graph.getRoute(source_lanelet, target_lanelet)
-
+    start_lanelet = road.lanelet_map.laneletLayer[start_lanelet_id]
+    target_lanelet = road.lanelet_map.laneletLayer[target_lanelet_id]
+    routing_graph = _create_routing_graph(road)
+    route = routing_graph.getRoute(start_lanelet, target_lanelet)
     if route is None:
-        msg = f"No valid route found. Please check the route (start_lanelet_id: {start_lanelet_id} -> target_lanelet_id: {target_lanelet_id})."
+        msg = f"No valid route found. {route_info}"
         raise ValueError(msg)
 
-    # FOR DEBUGGIN MAPS
-    # projector = lanelet2.projection.UtmProjector(lanelet2.io.Origin(50.9098472225444, 6.22742895630397))  # noqa: ERA001
-    # lanelet2.io.write("route.osm", route.laneletSubmap().laneletMap(), projector)  # noqa: ERA001
-    # lanelet2.io.write("routing_graph.osm", routing_graph.getDebugLaneletMap(0), projector)  # noqa: ERA001
-    # FOR DEBUGGIN MAPS
+    s = start_s + distance_vector
 
-    # -- Handle lane change --
-    if lane_change.direction in (-1, 1):
-        # Make sure that the requested movement is possible on the route
-        # Change the lat offset values according to requested lane change
-
-        # -- Section up to lane change --
-        # Find shortest path from source_lanelet to target_lanelet in the route (including lane changes)
-        lanelet_path = route.shortestPath()
-        # Get initial part of the route until the first lane change
-        lanelet_sequence = lanelet_path.getRemainingLane(source_lanelet)
-
-        # Find lanelet at lc position
-        lc_start_step = int(lane_change.delay / dt)
-        lc_start_s = lon_position_vector[lc_start_step]
-
-        if lc_start_s > lanelet2.geometry.length(lanelet_sequence.centerline):
-            msg = f"Path up to lane change position is not long enough. Please check the route (lanelet_id: {start_lanelet_id} -> target_lanelet_id: {target_lanelet_id})."
+    if lane_change.direction == 0:
+        lane_path = _create_lane_path_towards_target(route, start_lanelet)
+        if s[-1] > lane_path.length:
+            msg = f"The vehicle is reaching the end of the given path. {route_info}"
             raise ValueError(msg)
 
-        # -- Lane change section --
-
-        # Find lanelet at lc position
-        lc_start_x, lc_start_y = Road.from_frenet_to_cart(
-            lanelet_sequence.centerline, lc_start_s, 0
-        )
-        lc_source_llt_id = Road.find_lanelet_id_by_position_on_lanelet_map(
-            road.lanelet_map, lc_start_x, lc_start_y
-        )
-        if lc_source_llt_id is None:
-            msg = f"Lane change after {lane_change.delay}s at s={lc_start_s}: No valid start lanelet at this position. Maybe there are more than one?"
-            raise ValueError(msg)
-        lc_source_lanelet = road.lanelet_map.laneletLayer[lc_source_llt_id]
-
-        # Check that there is a valid neighbour for the lane change
-        if lane_change.direction == -1:
-            lc_target_lanelet = routing_graph.right(lc_source_lanelet)
-
-        elif lane_change.direction == 1:
-            lc_target_lanelet = routing_graph.left(lc_source_lanelet)
-
-        if lc_target_lanelet is None:
-            direction = "left" if lane_change.direction == 1 else "right"
-            msg = f"Lane change after {lane_change.delay}s at s={lc_start_s} from lanelet {lc_source_llt_id} to the {direction} not possible. No valid neighbour lanelet. (x={lc_start_x}, y={lc_start_y})"
-            raise ValueError(msg)
-
-        # Perform the lane change
-        if lane_change.type == "polynomial":
-            lc_traj = _generate_lc_trajectory(
-                road.lanelet_map,
-                lon_position_vector[lc_start_step],
-                speed_vector[lc_start_step],
-                lc_source_lanelet.id,
-                lc_target_lanelet.id,
-                lane_change.duration,
-                dt,
-            )
-
-            n_lc_steps = lc_traj.shape[0]
-
-            lat_offset_vector[lc_start_step : lc_start_step + n_lc_steps] = lc_traj[
-                :, 1
-            ]
-
-        elif lane_change.type == "vy":
-            n_lc_remaining = n_steps - lc_start_step
-            lat_offset_change_vector = (
-                lane_change.vy * dt * np.ones(n_lc_remaining) * lane_change.direction
-            )
-            lat_offset_vector[lc_start_step + 1 :] = (
-                lat_offset_vector[lc_start_step]
-                + np.cumsum(lat_offset_change_vector)[:-1]
-            )
-
-            # End of LC
-            # Find max possible t position (in source lanelet's Frenet frame)
-            x_src, y_src = Road.from_frenet_to_cart(
-                lc_source_lanelet.centerline, lc_start_s, 0
-            )
-            s_tgt, _ = Road.from_cart_to_frenet(
-                lc_target_lanelet.centerline, x_src, y_src
-            )
-            x_tgt, y_tgt = Road.from_frenet_to_cart(
-                lc_target_lanelet.centerline, s_tgt, 0
-            )
-            _, max_t = Road.from_cart_to_frenet(
-                lc_source_lanelet.centerline, x_tgt, y_tgt
-            )
-
-            if lane_change.direction == 1:
-                lat_offset_vector[lat_offset_vector > max_t] = max_t
-            else:
-                lat_offset_vector[lat_offset_vector < max_t] = max_t
-
-            # Compute n_lc_steps: number of trajectory samples from lc_start_step
-            # (inclusive) until the lateral offset first reaches/clamps to max_t.
-            # ceil(...) gives the number of increments needed; +1 accounts for the
-            # start step itself (which holds the pre-change offset).  Minimum of 1
-            # avoids lc_end_idx = lc_start_step - 1 when lateral_distance == 0.
-            lateral_distance = abs(max_t - lat_offset_vector[lc_start_step])
-            n_lc_steps = max(
-                min(
-                    int(np.ceil(lateral_distance / (lane_change.vy * dt))) + 1,
-                    n_steps - lc_start_step,
-                ),
-                1,
-            )
-
-        # -- Section after lane change --
-
-        # Check whether the rest of the route is long enough
-
-        # Find x, y position after lane change
-        lc_end_idx = lc_start_step + n_lc_steps - 1
-        lc_end_s = lon_position_vector[lc_end_idx]
-        lc_end_t = lat_offset_vector[lc_end_idx]
-        lc_end_x, lc_end_y = Road.from_frenet_to_cart(
-            lc_source_lanelet.centerline, lc_end_s, lc_end_t
-        )
-
-        # Find s, t position w.r.t. the lc_target_lanelet
-        lc_end_s_in_lc_target_lanelet, lc_end_t_in_lc_target_lanelet = (
-            Road.from_cart_to_frenet(lc_target_lanelet.centerline, lc_end_x, lc_end_y)
-        )
-
-        # Update the remainder of the lon_position_vector and lat_offset_vector to be relative to the new lanelet
-        # There may be a s-offset between the lanelets
-        lon_position_vector[lc_start_step + n_lc_steps :] = lon_position_vector[
-            lc_start_step + n_lc_steps :
-        ] + (lc_end_s_in_lc_target_lanelet - lc_end_s)
-        # Assuming that the vehicle is staying a the offset t from the end of the lane change
-        lat_offset_vector[lc_start_step + n_lc_steps :] = lc_end_t_in_lc_target_lanelet
-
-        # Get remaining route until the target_lanelet
-        route_after_lc = routing_graph.getRoute(lc_target_lanelet, target_lanelet)
-        shortest_path_after_lc = route_after_lc.shortestPath()
-        # Only keep non-lc path
-        lanelet_sequence_after_lc = shortest_path_after_lc.getRemainingLane(
-            lc_target_lanelet
-        )
-
-        remaining_path_length = (
-            lanelet2.geometry.length(lanelet_sequence_after_lc.centerline)
-            - lc_end_s_in_lc_target_lanelet
-        )
-
-        remaining_driven_dist = lon_position_vector[-1] - lc_end_s
-        if remaining_driven_dist > remaining_path_length:
-            msg = f"The vehicle is reaching the end of the given path. Please check the route (lanelet_id: {start_lanelet_id} -> target_lanelet_id: {target_lanelet_id})."
-            raise ValueError(msg)
-
-        # -- Compute global x, y for the whole lane change trajectory --
-
-        x = np.zeros_like(lon_position_vector)
-        y = np.zeros_like(lat_offset_vector)
-
-        # Until end of lane change
-        x[: lc_end_idx + 1], y[: lc_end_idx + 1] = Road.from_frenet_to_cart(
-            lanelet_sequence.centerline,
-            lon_position_vector[: lc_end_idx + 1],
-            lat_offset_vector[: lc_end_idx + 1],
-        )
-        # After lane change
-        x[lc_end_idx + 1 :], y[lc_end_idx + 1 :] = Road.from_frenet_to_cart(
-            lanelet_sequence_after_lc.centerline,
-            lon_position_vector[lc_end_idx + 1 :],
-            lat_offset_vector[lc_end_idx + 1 :],
-        )
+        x, y = lane_path.to_cart(s, start_t)
 
     else:
-        # -- No lane change --
+        # The route may contain the lane change at any position. The one of the vehicle is given by lane_change.
+        lane_path = LanePath(route.remainingLane(start_lanelet))
 
-        # Find shortest path from source_lanelet to target_lanelet in the route (including lane changes)
-        lanelet_path = route.shortestPath()
-        # Get initial part of the route until the first lane change
-        lanelet_sequence = lanelet_path.getRemainingLane(source_lanelet)
-
-        # Check that the lanelet_sequence is long enough
-        total_driven_dist = lon_position_vector[-1]
-        if total_driven_dist > lanelet2.geometry.length(lanelet_sequence.centerline):
-            msg = f"The vehicle is reaching the end of the given path. Please check the route (lanelet_id: {start_lanelet_id} -> target_lanelet_id: {target_lanelet_id})."
+        lc_start_step = int(lane_change.delay / dt)
+        lc_start_s = s[lc_start_step]
+        if lc_start_s > lane_path.length:
+            msg = f"Path up to lane change position is not long enough. {route_info}"
             raise ValueError(msg)
 
-        # Positions to cartesian
-        x, y = Road.from_frenet_to_cart(
-            lanelet_sequence.centerline, lon_position_vector, lat_offset_vector
+        lc_lanelet = _get_neighbour_lanelet(
+            routing_graph, lane_path.lanelet_at(lc_start_s), lane_change
+        )
+        target_lane_path = _create_lane_path_towards_target(
+            routing_graph.getRoute(lc_lanelet, target_lanelet), lc_lanelet
         )
 
+        # Switch to the target lane path right at the start of the lane change. From there on, it is long enough.
+        # The lane path of the start lane may end before the lane change does.
+        lc_start_s_target, lc_start_t_target = target_lane_path.to_frenet(
+            *lane_path.to_cart(lc_start_s, start_t)
+        )
+        s_target = lc_start_s_target + (s[lc_start_step:] - lc_start_s)
+        if s_target[-1] > target_lane_path.length:
+            msg = f"The vehicle is reaching the end of the given path. {route_info}"
+            raise ValueError(msg)
+
+        elapsed_time = np.arange(n_steps - lc_start_step) * dt
+        t_target = _compute_lateral_offset(lane_change, lc_start_t_target, elapsed_time)
+
+        x = np.zeros((n_steps,))
+        y = np.zeros((n_steps,))
+        x[:lc_start_step], y[:lc_start_step] = lane_path.to_cart(
+            s[:lc_start_step], start_t
+        )
+        x[lc_start_step:], y[lc_start_step:] = target_lane_path.to_cart(
+            s_target, t_target
+        )
+
+    heading = _compute_heading(
+        x,
+        y,
+        lane_path=lane_path,
+        start_s=start_s,
+        motion=motion,
+        lane_change=lane_change,
+    )
+
+    return Trajectory(x=x, y=y, heading=heading, v=speed_vector, a=acceleration_vector)
+
+
+def _compute_motion(
+    motion: Motion, n_steps: int, dt: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Return acceleration, speed and driven distance (negative in inverse driving direction) at each time step.
+    """
+    acceleration_vector = motion.a0 * np.ones((n_steps,))
+    delay_steps = int(motion.a_delay / dt)
+    acceleration_vector[:delay_steps] = 0.0
+
+    speed_vector = motion.v0 * np.ones((n_steps,))
+    speed_vector[1:] = speed_vector[1:] + np.cumsum(acceleration_vector * dt)[:-1]
+    speed_vector[speed_vector < 1e-2] = 0.0
+
+    driving_direction = -1 if motion.inverse_driving_direction else 1
+    distance_vector = np.zeros((n_steps,))
+    distance_vector[1:] = np.cumsum(driving_direction * speed_vector * dt)[:-1]
+
+    return acceleration_vector, speed_vector, distance_vector
+
+
+def _create_routing_graph(road: Road) -> RoutingGraph:
+    traffic_rules = lanelet2.traffic_rules.create(
+        lanelet2.traffic_rules.Locations.Germany,
+        lanelet2.traffic_rules.Participants.Vehicle,
+    )
+    return lanelet2.routing.RoutingGraph(road.lanelet_map, traffic_rules)
+
+
+def _create_lane_path_towards_target(route: Route, lanelet: Lanelet) -> LanePath:
+    """
+    Follow the shortest path of the route, but stop where it changes the lane.
+    """
+    return LanePath(route.shortestPath().getRemainingLane(lanelet))
+
+
+def _get_neighbour_lanelet(
+    routing_graph: RoutingGraph, lanelet: Lanelet, lane_change: LaneChange
+) -> Lanelet:
+    if lane_change.direction == 1:
+        neighbour = routing_graph.left(lanelet)
+    else:
+        neighbour = routing_graph.right(lanelet)
+
+    if neighbour is None:
+        direction = "left" if lane_change.direction == 1 else "right"
+        msg = f"Lane change after {lane_change.delay}s from lanelet {lanelet.id} to the {direction} not possible. No valid neighbour lanelet."
+        raise ValueError(msg)
+
+    return neighbour
+
+
+def _compute_heading(
+    x: np.ndarray,
+    y: np.ndarray,
+    *,
+    lane_path: LanePath,
+    start_s: float,
+    motion: Motion,
+    lane_change: LaneChange,
+) -> np.ndarray:
     # Heading, Assumption: Heading does not change in last time step
     if lane_change.type == "vy":
-        if driving_direction == 1:
-            heading = np.zeros_like(acceleration_vector)
-        elif driving_direction == -1:
-            heading = np.pi * np.ones_like(acceleration_vector)
+        if not motion.inverse_driving_direction:
+            heading = np.zeros_like(x)
+        else:
+            heading = np.pi * np.ones_like(x)
     else:
         # Get initial heading guess from the road
-        x_diff0, y_diff0 = Road.from_frenet_to_cart(
-            lanelet_sequence.centerline,
-            np.array([lon_position_vector[0], lon_position_vector[0] + 0.5]),
-            np.zeros((2,)),
-        )
+        x_diff0, y_diff0 = lane_path.to_cart(np.array([start_s, start_s + 0.5]), 0)
         initial_heading_guess = np.arctan2(np.diff(y_diff0), np.diff(x_diff0))
         # Handle standstills (heading remains constant)
         standstill = np.isclose(
@@ -353,88 +302,20 @@ def compute_trajectory(  # noqa: PLR0912
                     value = heading[start_idx - 1]
                 heading[start_idx : end_idx + 1] = value
 
-    return Trajectory(x=x, y=y, heading=heading, v=speed_vector, a=acceleration_vector)
+    return heading
 
 
-def _create_traffic_rules() -> lanelet2.traffic_rules.TrafficRules:
-    return lanelet2.traffic_rules.create(
-        lanelet2.traffic_rules.Locations.Germany,
-        lanelet2.traffic_rules.Participants.Vehicle,
-    )
-
-
-def _compute_acceleration(motion: Motion, n_steps: int, dt: float) -> np.ndarray:
-    acceleration_vector = motion.a0 * np.ones((n_steps,))
-
-    # Delay
-    delay_steps = int(motion.a_delay / dt)
-    acceleration_vector[:delay_steps] = 0.0
-
-    return acceleration_vector
-
-
-def _generate_lc_trajectory(
-    lanelet_map: LaneletMap,
-    s_lc0: float,
-    v0: float,
-    llt_id_lc0: int,
-    llt_id_lc1: int,
-    lc_duration: float,
-    dt: float,
+def _compute_lateral_offset(
+    lane_change: LaneChange, start_t: float, elapsed_time: np.ndarray
 ) -> np.ndarray:
     """
-    Return LC trajectory in frenet frame of llt_lc0 (before lc)
-    TODO: Adapt for lower speeds (see sad-rl for solution)
+    Return the lateral offset to the target lane, from start_t at the start of the lane change to 0 at its end.
     """
-    # !! COPIED FROM: https://gitlab.ika.rwth-aachen.de/lva/pilots/-/blob/main/pilots/highway_pilot/highway_pilot.py?ref_type=heads#L591
-    # CHANGED!
+    if lane_change.type == "vy":
+        remaining_offset = np.abs(start_t) - lane_change.vy * elapsed_time
+        return np.sign(start_t) * np.maximum(remaining_offset, 0)
 
-    llt_lc0 = lanelet_map.laneletLayer[llt_id_lc0]
-    llt_lc1 = lanelet_map.laneletLayer[llt_id_lc1]
-
-    # Keep velocity, constant acceleration over lc_duration
-    a = 0
-    v1 = v0 + a * lc_duration
-
-    # s position after lc
-    s_lc1 = s_lc0 + ((v0 + v1) / 2) * lc_duration
-
-    # Lateral positions in ref_frame
-    x_lc0, y_lc0 = Road.from_frenet_to_cart(llt_lc0.centerline, s_lc0, 0)
-    x_lc1, y_lc1 = Road.from_frenet_to_cart(llt_lc1.centerline, s_lc1, 0)
-
-    _, t_lc0 = Road.from_cart_to_frenet(llt_lc0.centerline, x_lc0, y_lc0)
-    _, t_lc1 = Road.from_cart_to_frenet(llt_lc0.centerline, x_lc1, y_lc1)
-
-    # 5th order polynomial
-    d = lc_duration
-    p = np.array(
-        [
-            [0**5, 0**4, 0**3, 0**2, 0**1, 1],  # lateral start position
-            [d**5, d**4, d**3, d**2, d**1, 1],  # lateral end positioin
-            [0, 0, 0, 0, 1, 0],  # lateral start velocity
-            [5 * d**4, 4 * d**3, 3 * d**2, 2 * d, 1, 0],  # lateral end velocity
-            [0, 0, 0, 2, 0, 0],  # lateral start acceleration
-            [20 * d**3, 12 * d**2, 6 * d, 2, 0, 0],
-        ]
-    )  # lateral end acceleration
-    pv = np.linalg.solve(p, [t_lc0, t_lc1, 0.0, 0.0, 0, 0])
-
-    trajectory_pts = []
-    time_steps = np.arange(0, lc_duration + dt, dt)
-
-    for t in time_steps:
-        delta_s = s_lc0 + v0 * t + 0.5 * a * t * t
-        delta_t = (
-            pv[0] * t**5
-            + pv[1] * t**4
-            + pv[2] * t**3
-            + pv[3] * t**2
-            + pv[4] * t**1
-            + pv[5]
-        )
-        trajectory_pts.append([delta_s, delta_t])
-
-    trajectory_pts = np.array(trajectory_pts)
-
-    return trajectory_pts
+    # Polynomial of 5th order without lateral speed and acceleration at the start and the end
+    # Not adapted to low speeds yet (see sad-rl for a solution)
+    u = np.clip(elapsed_time / lane_change.duration, 0, 1)
+    return start_t * (1 - (10 * u**3 - 15 * u**4 + 6 * u**5))

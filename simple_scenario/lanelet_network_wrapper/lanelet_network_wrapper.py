@@ -7,6 +7,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from commonroad.scenario.traffic_sign import SupportedTrafficSignCountry
+from commonroad.scenario.traffic_sign_interpreter import TrafficSignInterpreter
 
 if TYPE_CHECKING:
     from commonroad_clcs.pycrccosy import CurvilinearCoordinateSystem
@@ -15,7 +16,6 @@ if TYPE_CHECKING:
 from .frenet_frame import create_frenet_frame
 from .neighbour_lanes import NeighbourLanes
 from .surrounding_vehicles import SurroundingVehicles
-from .traffic_sign_interpreter_fixed import TrafficSigInterpreterFixed
 from .out_of_projection_domain_exception import OutOfProjectionDomainError
 
 
@@ -37,7 +37,7 @@ class LaneletNetworkWrapper:
 
         self._frenet_frames = {"ref": self._create_frenet_frame(self._ref_line)}
 
-        self._traffic_sign_interpreter = TrafficSigInterpreterFixed(
+        self._traffic_sign_interpreter = TrafficSignInterpreter(
             SupportedTrafficSignCountry.ZAMUNDA, self._lanelet_network
         )
 

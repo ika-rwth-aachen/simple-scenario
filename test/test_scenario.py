@@ -6,6 +6,7 @@ import pytest
 import xml.etree.ElementTree as ET
 
 from pathlib import Path
+from PIL import Image, ImageChops
 
 from simple_scenario import (
     Scenario,
@@ -306,6 +307,21 @@ class TestScenario:
         scenario = Scenario("gif", road, ego_configuration, [], duration=0.2)
 
         assert scenario.render_gif(tmp_path).exists()
+
+    @pytest.mark.parametrize("crop_gif", [False, True])
+    def test_render_gif_frames(self, tmp_path, crop_gif):
+        config = json.loads((self.DATA_DIR / "a_example.json").read_text())
+        scenario = Scenario.from_config({**config, "duration": 0.5})
+
+        gif_file = scenario.render_gif(tmp_path, dpi=50, crop_gif=crop_gif)
+
+        with Image.open(gif_file) as gif:
+            assert gif.n_frames == 5
+            full_size = (320, 240)
+            assert (gif.size == full_size) != crop_gif
+            # Nothing is cut off
+            content_box = ImageChops.invert(gif.convert("RGB")).getbbox()
+            assert (content_box == (0, 0, *gif.size)) == crop_gif
 
     def test_load_from_config(self):
         result_dir = self.RESULT_DIR / "test_load_from_config"

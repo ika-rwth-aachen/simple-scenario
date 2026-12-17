@@ -7,9 +7,9 @@ import numpy as np
 
 from copy import deepcopy
 from loguru import logger
-from matplotlib.transforms import Bbox
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 from pathlib import Path
-from PIL import Image
+from PIL import Image, ImageChops
 from tqdm import tqdm
 
 from . import CR_AVAILABLE
@@ -625,8 +625,7 @@ class Scenario(Renderable):
         self,
         ax: plt.Axes,
         timestep: int | None = None,
-        *args,  # noqa: ARG002
-        **kwargs,  # noqa: ARG002
+        include_traces: bool = False,
     ) -> None:
         # Plot road
         self._road.render(ax)
@@ -637,14 +636,18 @@ class Scenario(Renderable):
         # Plot vehicles and their trajectories
         colors = plt.rcParams["axes.prop_cycle"].by_key()["color"]
         for i_vehicle, vehicle in enumerate(self._vehicles):
-            vehicle.render(ax, timestep=timestep, color=colors[i_vehicle % len(colors)])
+            vehicle.render(
+                ax,
+                timestep=timestep,
+                include_trace=include_traces,
+                color=colors[i_vehicle % len(colors)],
+            )
 
     def _format_ax(
         self,
         ax: plt.Axes,
         timestep: int | None = None,
-        *args,  # noqa: ARG002
-        **kwargs,  # noqa: ARG002
+        include_traces: bool = False,  # noqa: ARG002
     ) -> None:
         # Set axis limits
         margin = 10
@@ -653,7 +656,7 @@ class Scenario(Renderable):
         ax.set_ylim(ymin - margin, ymax + margin)
 
         title = f"Scenario '{self._scenario_id}'"
-        if timestep:
+        if timestep is not None:
             title += f" ({timestep * self._dt:.1f}s)"
         ax.set_title(title)
 
@@ -678,80 +681,16 @@ class Scenario(Renderable):
         save_dir = Path(save_dir)
 
         frames = []
-
+        boxes = []
         for timestep in tqdm(self.steps, desc="Creating gif frames"):
-            with plt.rc_context(get_rcParams(dpi=dpi, hide_ticks=True)):
-                f, ax = plt.subplots()
-
-                # Plot road
-                self._road.render(ax)
-
-                # Plot ego configuration
-                self._ego_configuration.render(ax)
-
-                # Plot vehicles and their trajectories
-                colors = plt.rcParams["axes.prop_cycle"].by_key()["color"]
-                for i_vehicle, vehicle in enumerate(self._vehicles):
-                    vehicle.render(
-                        ax,
-                        timestep=timestep,
-                        include_trace=include_traces,
-                        color=colors[i_vehicle % len(colors)],
-                    )
-
-                # Set axis limits
-                margin = 10
-                xmin, ymin, xmax, ymax = self.get_boundary_rect()
-                ax.set_xlim(xmin - margin, xmax + margin)
-                ax.set_ylim(ymin - margin, ymax + margin)
-
-                ax.set_title(
-                    f"Scenario '{self._scenario_id}' ({timestep * self._dt:.1f}s)"
-                )
-                ax.legend(ncols=3, loc="upper right")
-
-                ax.set_aspect("equal")
-
-                f.set_dpi(dpi)
-
-                f_size_inches = f.get_size_inches()
-                fw = f_size_inches[0]
-                fh = f_size_inches[1]
-                rect = (0, 0, fw, fh)
-
-                if crop_gif:
-                    # Create rect out of tightbox (inches)
-                    tightbox = f.get_tightbbox()
-                    # rect : tuple (left, bottom, right, top), default: (0, 0, 1, 1)
-                    rect = np.array(
-                        [
-                            (tightbox.x0 / fw) * fw,
-                            (tightbox.y0 / fh) * fh,
-                            (tightbox.x1 / fw) * fw,
-                            (tightbox.y1 / fh) * fh,
-                        ]
-                    )
-                    rect = np.round(rect, 1)
-                    rect = tuple(rect)
-
-                with io.BytesIO() as io_buf:
-                    f.savefig(
-                        io_buf,
-                        format="raw",
-                        dpi=dpi,
-                        bbox_inches=Bbox.from_extents(*rect),
-                    )
-                    io_buf.seek(0)
-                    img_data = np.frombuffer(io_buf.getvalue(), dtype=np.uint8)
-
-                height_px = round((rect[3] - rect[1]) * dpi)
-                width_px = round((rect[2] - rect[0]) * dpi)
-                img_arr = np.reshape(img_data, (height_px, width_px, -1))
-
-                frame = Image.fromarray(img_arr)
-                frames.append(frame)
-
-                plt.close(f)
+            frame = self._create_gif_frame(timestep, include_traces, dpi)
+            # Crop right away, because all frames together need a lot of memory
+            box = (
+                ImageChops.invert(frame).getbbox() if crop_gif else (0, 0, *frame.size)
+            )
+            frames.append(frame.crop(box))
+            boxes.append(box)
+        frames = self._align_gif_frames(frames, boxes)
 
         plot_name = f"{self._scenario_id}"
         if plot_name_suffix:
@@ -777,6 +716,37 @@ class Scenario(Renderable):
         logger.debug(f"Successfully created gif file: {gif_filepath}")
 
         return gif_filepath
+
+    def _create_gif_frame(
+        self, timestep: int, include_traces: bool, dpi: int
+    ) -> Image.Image:
+        with plt.rc_context(get_rcParams(dpi=dpi, hide_ticks=True)):
+            f, ax = plt.subplots(dpi=dpi, facecolor="white")
+            self._plot_in_ax(ax, timestep, include_traces)
+            self._format_ax(ax, timestep, include_traces)
+
+            canvas = FigureCanvasAgg(f)
+            canvas.draw()
+            plt.close(f)
+
+            return Image.fromarray(np.asarray(canvas.buffer_rgba())).convert("RGB")
+
+    @staticmethod
+    def _align_gif_frames(
+        frames: list[Image.Image], boxes: list[tuple[int, int, int, int]]
+    ) -> list[Image.Image]:
+        """
+        Give all frames the same size, so that the content does not jump.
+        """
+        left, top = (min(box[i] for box in boxes) for i in (0, 1))
+        right, bottom = (max(box[i] for box in boxes) for i in (2, 3))
+
+        aligned_frames = []
+        for frame, box in zip(frames, boxes, strict=True):
+            aligned_frame = Image.new("RGB", (right - left, bottom - top), "white")
+            aligned_frame.paste(frame, (box[0] - left, box[1] - top))
+            aligned_frames.append(aligned_frame)
+        return aligned_frames
 
     def save(self, result_dir: Path | str | list, mode: str = "config") -> None:
         """

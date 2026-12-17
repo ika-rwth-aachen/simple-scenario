@@ -163,6 +163,47 @@ class TestVehicle:
             vehicle.compile(road, 10, 0.1)
 
 
+class TestVehicleDimensions:
+    def test_vehicle_type(self):
+        vehicle = Vehicle(7, vehicle_type_name="van")
+        assert vehicle.length == vehicle.vehicle_parameters.l
+        assert vehicle.width == vehicle.vehicle_parameters.w
+
+    def test_custom(self):
+        vehicle = Vehicle(7, vehicle_type_name="custom", length=12, width=2.5)
+        assert (vehicle.length, vehicle.width) == (12, 2.5)
+
+    @pytest.mark.parametrize("dimensions", [{}, {"length": 12}, {"width": 2.5}])
+    def test_incomplete_custom(self, dimensions):
+        with pytest.raises(ValueError, match="must be not None"):
+            Vehicle(7, vehicle_type_name="custom", **dimensions)
+
+    @pytest.mark.parametrize(
+        "dimensions", [{"length": 12}, {"width": 2.5}, {"length": 12, "width": 2.5}]
+    )
+    def test_dimensions_without_custom(self, dimensions):
+        with pytest.raises(ValueError, match="must be None"):
+            Vehicle(7, vehicle_type_name="medium", **dimensions)
+
+
+class TestVehicleOnRoad:
+    @pytest.fixture
+    def road(self):
+        return SyntheticRoad(3, 3.75, [StraightSegment(300)])
+
+    def test_duration_longer_than_the_scenario(self, road):
+        vehicle = Vehicle(
+            7, start_lanelet_id=1000, start_s=10, start_t=0, v0=20, duration=6
+        )
+        vehicle.compile(road, 4, 0.1)
+        assert vehicle.x.shape == (40,)
+
+    def test_lat_lon_need_a_mapped_road(self, road):
+        vehicle = Vehicle(7, start_lat=50, start_lon=9, v0=20)
+        with pytest.raises(ValueError, match="requires a lanelet2 projector"):
+            vehicle.compile(road, 4, 0.1)
+
+
 if __name__ == "__main__":
     tester = TestVehicle()
     tester.test_vehicle()

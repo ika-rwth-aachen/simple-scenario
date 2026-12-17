@@ -152,11 +152,18 @@ class EgoConfiguration(Renderable):
             vehicle_parameters = Vehicle.get_vehicle_parameters_of_vehicle_type(
                 vehicle_type_name
             )
-            self._length = vehicle_parameters.l
-            self._width = vehicle_parameters.w
-            self._v_lon_max = vehicle_parameters.longitudinal.v_max
-            self._a_lon_min = -vehicle_parameters.longitudinal.a_max
-            self._a_lon_max = vehicle_parameters.longitudinal.a_max
+            a_max = vehicle_parameters.longitudinal.a_max
+
+            def value_or_default(value: float | None, default: float) -> float:
+                return default if value is None else value
+
+            self._length = value_or_default(length, vehicle_parameters.l)
+            self._width = value_or_default(width, vehicle_parameters.w)
+            self._v_lon_max = value_or_default(
+                v_lon_max, vehicle_parameters.longitudinal.v_max
+            )
+            self._a_lon_min = value_or_default(a_lon_min, -a_max)
+            self._a_lon_max = value_or_default(a_lon_max, a_max)
 
         self._traffic_rules = lanelet2.traffic_rules.create(
             lanelet2.traffic_rules.Locations.Germany,
@@ -392,6 +399,16 @@ class EgoConfiguration(Renderable):
     def compile(self, road: Road) -> None:
         start_lanelet = road.resolve_position(self._start_position)
         target_lanelet = road.resolve_position(self._target_position)
+
+        for name, value in (
+            ("start_s", self._start_position["s"]),
+            ("start_t", self._start_position["t"]),
+            ("target_s", self._target_position["s"]),
+            ("target_t", self._target_position["t"]),
+        ):
+            if value is None:
+                msg = f"Ego configuration: {name} is missing."
+                raise ValueError(msg)
 
         # Assumption: heading is along the lanelet
         # Moved along lanelet for 1s

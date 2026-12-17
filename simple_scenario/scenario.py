@@ -628,7 +628,8 @@ class Scenario(Renderable):
 
             for vehicle in self._vehicles:
                 valid_mask = ~np.isnan(vehicle.x) & ~np.isnan(vehicle.y)
-                if not np.any(valid_mask):
+                # A single state cannot contradict the vehicle dynamics
+                if np.count_nonzero(valid_mask) < 2:
                     continue
 
                 x = vehicle.x[valid_mask]

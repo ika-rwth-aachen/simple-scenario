@@ -66,6 +66,26 @@ class TestSyntheticRoad:
         assert np.allclose(s_converted, s)
         assert np.allclose(t_converted, t)
 
+    def test_lanes(self):
+        road = SyntheticRoad(3, 4, [StraightSegment(100)], x0=10, y0=20)
+
+        assert road.width == 12
+        assert [
+            (
+                lane.lanelet_id,
+                lane.right_lanelet_id,
+                lane.left_lanelet_id,
+                lane.right_line[0, 1],
+                lane.center_line[0, 1],
+                lane.left_line[0, 1],
+            )
+            for lane in road.lanes
+        ] == [
+            (1000, None, 1001, 8, 10, 12),
+            (1001, 1000, 1002, 12, 14, 16),
+            (1002, 1001, None, 16, 18, 20),
+        ]
+
     def test_straight_road_at_angle(self):
         result_dir = self.RESULT_DIR / "test_straight_road_at_angle"
         result_dir.mkdir(exist_ok=True)

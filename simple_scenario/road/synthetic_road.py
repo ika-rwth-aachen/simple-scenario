@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     import matplotlib.pyplot as plt
 
 from .road import Road
+from .lane import Lane
 from .road_segment import RoadSegment
 from .straight_segment import StraightSegment
 from .clothoid_segment import ClothoidSegment
@@ -41,6 +42,8 @@ class SyntheticRoad(Road):
     # GPS origin centered in UTM 32N
     _ORIGIN_LAT = 50.0
     _ORIGIN_LON = 9.0
+
+    _MIN_LANELET_ID = 1000
 
     def __init__(
         self,
@@ -136,49 +139,65 @@ class SyntheticRoad(Road):
     def y0(self) -> float:
         return self._y0
 
+    @property
+    def lanes(self) -> list[Lane]:
+        """
+        Lanes of the road, sorted from right to left.
+        """
+        # The offsets count from the leftmost line (the ref_line) to the right.
+        # Sorted from right to left, the lines are: right0, center0, left0 = right1, center1, ...
+        offset_lines = {**self.offset_lines, 0.0: self.ref_line}
+        lines = [offset_lines[offset] for offset in sorted(offset_lines, reverse=True)]
+
+        # CAUTION: Do not use lanelet ID 0. CR would lose the neighbors when writing to xml.
+        ids = [self._MIN_LANELET_ID + i for i in range(self._n_lanes)]
+
+        return [
+            Lane(
+                lanelet_id=lanelet_id,
+                right_line=lines[2 * i],
+                center_line=lines[2 * i + 1],
+                left_line=lines[2 * i + 2],
+                left_lanelet_id=lanelet_id + 1 if lanelet_id != ids[-1] else None,
+                right_lanelet_id=lanelet_id - 1 if lanelet_id != ids[0] else None,
+            )
+            for i, lanelet_id in enumerate(ids)
+        ]
+
+    @property
+    def width(self) -> float:
+        """
+        Width of all lanes together in m.
+        """
+        return max(self.offset_lines)
+
     def _create_lanelet_map(self) -> LaneletMap:
         """
-        Generate Lanelet2 map from road lines
+        Generate Lanelet2 map from the lanes
         """
 
-        all_lines = self.offset_lines
-        all_lines[0.0] = self.ref_line
+        def create_linestring(line: np.ndarray, attributes: dict) -> LineString3d:
+            points = [Point3d(getId(), pt[0], pt[1], 0.0) for pt in line]
+            return LineString3d(getId(), points, AttributeMap(attributes))
 
-        offsets = sorted(all_lines.keys(), reverse=True)
-
-        # -- Linestrings --
-        all_linestrings = {}
-
-        n_linestrings = len(offsets)
-        for i_linestring, offset in enumerate(offsets):
-            line = all_lines[offset]
-
-            linestring_points = [Point3d(getId(), pt[0], pt[1], 0.0) for pt in line]
-
-            # Check if border
-            if i_linestring == 0 or i_linestring == n_linestrings - 1:
-                attributes_dict = {"type": "line_thin", "subtype": "solid"}
-            elif i_linestring % 2 == 0:
-                attributes_dict = {"type": "line_thin", "subtype": "dashed"}
-            else:
-                attributes_dict = {}
-
-            new_linestring = LineString3d(
-                getId(), linestring_points, AttributeMap(attributes_dict)
-            )
-            all_linestrings[offset] = new_linestring
-
-        # -- Lanelets --
+        def create_lane_marking(
+            line: np.ndarray, neighbor_lanelet_id: int | None
+        ) -> LineString3d:
+            subtype = "solid" if neighbor_lanelet_id is None else "dashed"
+            return create_linestring(line, {"type": "line_thin", "subtype": subtype})
 
         all_lanelets = []
+        left_linestring = None
 
-        n_lanelets = self._n_lanes
+        for lane in self.lanes:
+            # lanelet2 only finds the neighbors, if they share the linestring
+            right_linestring = left_linestring or create_lane_marking(
+                lane.right_line, lane.right_lanelet_id
+            )
+            center_linestring = create_linestring(lane.center_line, {})
+            left_linestring = create_lane_marking(lane.left_line, lane.left_lanelet_id)
 
-        lanelet_base_id = 1000
-
-        for i_lanelet in range(n_lanelets):
-            # Attributes
-            attributes_dict = {
+            attributes = {
                 "type": "lanelet",
                 "subtype": "highway",
                 "location": "nonurban",
@@ -186,27 +205,15 @@ class SyntheticRoad(Road):
                 "one_way": "yes",
                 "speed_limit": f"{self._speed_limit}",
             }
-
-            # Linestrings
-            left_line_offset = offsets[2 + 2 * i_lanelet]
-            center_line_offset = offsets[1 + 2 * i_lanelet]
-            right_line_offset = offsets[0 + 2 * i_lanelet]
-
-            left_linestring = all_linestrings[left_line_offset]
-            center_linestring = all_linestrings[center_line_offset]
-            right_linestring = all_linestrings[right_line_offset]
-
             new_lanelet = Lanelet(
-                lanelet_base_id + i_lanelet,
+                lane.lanelet_id,
                 left_linestring,
                 right_linestring,
-                AttributeMap(attributes_dict),
+                AttributeMap(attributes),
             )
             new_lanelet.centerline = center_linestring
 
             all_lanelets.append(new_lanelet)
-
-        # -- Lanelet map --
 
         lanelet_map = lanelet2.core.createMapFromLanelets(all_lanelets)
 
@@ -311,23 +318,8 @@ class SyntheticRoad(Road):
             raise Exception(msg)
 
         if segment_sequence == self.ALLOWED_SEGMENT_SEQUENCES[0]:
-            straight_segment = self._segments[0]
-
             logger.debug("Create overall ref_line")
-            straight_ref_line = straight_segment.compute_ref_line(self._x0, self._y0)
-
-            # Create offset lines
-            lateral_offsets = []
-            for i_lane in range(self._n_lanes):
-                # Center line offset
-                lateral_offsets.append((i_lane + 0.5) * self._lane_width)
-                # Right boundary offset
-                lateral_offsets.append((i_lane + 1) * self._lane_width)
-
-            logger.debug("Create offset_lines at {}", lateral_offsets)
-
-            for lateral_offset in lateral_offsets:
-                straight_segment.compute_offset_line(lateral_offset)
+            self._segments[0].compute_ref_line(self._x0, self._y0)
 
         elif segment_sequence == self.ALLOWED_SEGMENT_SEQUENCES[1]:
             # Create segment objects
@@ -350,24 +342,22 @@ class SyntheticRoad(Road):
                 clothoid_segment.ref_clothoid.ThetaEnd,
             )
 
-            # Create offset lines
-            lateral_offsets = []
-            for i_lane in range(self._n_lanes):
-                # Center line offset
-                lateral_offsets.append((i_lane + 0.5) * self._lane_width)
-                # Right boundary offset
-                lateral_offsets.append((i_lane + 1) * self._lane_width)
+        else:
+            # ref_line and offset_lines of polylines are already available
+            return
 
-            logger.debug("Create offset_lines at {}", lateral_offsets)
+        lateral_offsets = []
+        for i_lane in range(self._n_lanes):
+            # Center line offset
+            lateral_offsets.append((i_lane + 0.5) * self._lane_width)
+            # Right boundary offset
+            lateral_offsets.append((i_lane + 1) * self._lane_width)
 
-            for lateral_offset in lateral_offsets:
-                straight_segment.compute_offset_line(lateral_offset)
-                clothoid_segment.compute_offset_line(lateral_offset)
-                arc_segment.compute_offset_line(lateral_offset)
+        logger.debug("Create offset_lines at {}", lateral_offsets)
 
-        elif segment_sequence == self.ALLOWED_SEGMENT_SEQUENCES[2]:
-            # ref_line and offset_lines are already available, no need to do anything here
-            pass
+        for lateral_offset in lateral_offsets:
+            for segment in self._segments:
+                segment.compute_offset_line(lateral_offset)
 
     def from_llt_local_to_opendrive_local(
         self, x_llt2: float, y_llt2: float, heading_llt2: float | None = None
@@ -396,9 +386,6 @@ class SyntheticRoad(Road):
         return odr_path
 
     def _create_opendrive_map(self, map_name: str) -> xodr.OpenDrive:
-        if self._segments == self.ALLOWED_SEGMENT_SEQUENCES[2]:
-            raise NotImplementedError
-
         geo_reference = f"<![CDATA[+proj=tmerc +lat_0={self._ORIGIN_LAT} +lon_0={self._ORIGIN_LON} +k=1 +x_0=0 +y_0=0 +datum=WGS84 +units=m +geoidgrids=egm96_15.gtx +vunits=m +no_defs ]]>"
 
         # Create odr object

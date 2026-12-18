@@ -1,9 +1,9 @@
 import numpy as np
 
-from abc import abstractmethod
+from abc import ABC, abstractmethod
 
 
-class RoadSegment:
+class RoadSegment(ABC):
     def __init__(self, sampling_distance: float = 0.5) -> None:
         """
         sampling_distance: Sampling distance along s in m
@@ -18,6 +18,10 @@ class RoadSegment:
 
     def __str__(self) -> str:
         return f"<{self.__class__.__name__}>"
+
+    @property
+    @abstractmethod
+    def config(self) -> dict: ...
 
     @property
     def sampling_distance(self) -> float:
@@ -39,7 +43,6 @@ class RoadSegment:
     def offset_lines(self) -> dict:
         return self._offset_lines
 
-    @abstractmethod
     def compute_ref_line(self, **kwargs) -> np.ndarray:
         raise NotImplementedError
 

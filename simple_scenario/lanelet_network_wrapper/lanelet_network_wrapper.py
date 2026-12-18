@@ -8,6 +8,11 @@ from typing import TYPE_CHECKING
 
 from commonroad.scenario.traffic_sign import SupportedTrafficSignCountry
 from commonroad.scenario.traffic_sign_interpreter import TrafficSignInterpreter
+from commonroad_clcs.pycrccosy import (
+    CartesianProjectionDomainError,
+    CurvilinearProjectionDomainLateralError,
+    CurvilinearProjectionDomainLongitudinalError,
+)
 
 if TYPE_CHECKING:
     from commonroad_clcs.pycrccosy import CurvilinearCoordinateSystem
@@ -337,7 +342,14 @@ class LaneletNetworkWrapper:
 
         frenet_cs = self._get_llt_frenet_frame(llt_id)
 
-        tangents = np.array([frenet_cs.tangent(s) for s in s_array])
+        for s in s_array:
+            if not 0 <= s <= frenet_cs.length():
+                msg = f"The position is not on the lanelet (s: {s:.2f}, length: {frenet_cs.length():.2f})."
+                raise OutOfProjectionDomainError(msg)
+
+        tangents = np.array(
+            [frenet_cs.tangent(self._move_into_domain(s)) for s in s_array]
+        )
         tangent_headings = np.arctan2(tangents[:, 1], tangents[:, 0])
 
         return tangent_headings
@@ -417,18 +429,17 @@ class LaneletNetworkWrapper:
     def _to_cart(
         frenet_cs: CurvilinearCoordinateSystem, s: float, t: float
     ) -> tuple[float, float]:
-        if s == 0:
-            s = 1e-3
-
-        if s > frenet_cs.length():
-            msg = f"s is too high ({s} > {frenet_cs.length()})"
-            raise OutOfProjectionDomainError(msg)
-
-        plist = frenet_cs.convert_list_of_points_to_cartesian_coords(
-            [np.array([s, t], dtype=float)], 1
-        )
-        x = plist[0][0]
-        y = plist[0][1]
+        # The list variant of this function aborts the whole process instead of raising an exception
+        try:
+            x, y = frenet_cs.convert_to_cartesian_coords(
+                LaneletNetworkWrapper._move_into_domain(s), float(t)
+            )
+        except (
+            CurvilinearProjectionDomainLongitudinalError,
+            CurvilinearProjectionDomainLateralError,
+        ) as e:
+            msg = f"The position is too far away from the line (s: {s:.2f}, t: {t:.2f}, length: {frenet_cs.length():.2f})."
+            raise OutOfProjectionDomainError(msg) from e
 
         x = LaneletNetworkWrapper.round_to_cm(x)
         y = LaneletNetworkWrapper.round_to_cm(y)
@@ -439,16 +450,23 @@ class LaneletNetworkWrapper:
     def _to_frenet(
         frenet_cs: CurvilinearCoordinateSystem, x: float, y: float
     ) -> tuple[float, float]:
-        plist = frenet_cs.convert_list_of_points_to_curvilinear_coords(
-            [np.array([x, y], dtype=float)], 1
-        )
-        s = plist[0][0]
-        t = plist[0][1]
+        try:
+            s, t = frenet_cs.convert_to_curvilinear_coords(float(x), float(y))
+        except CartesianProjectionDomainError as e:
+            msg = (
+                f"The position is too far away from the line (x: {x:.2f}, y: {y:.2f})."
+            )
+            raise OutOfProjectionDomainError(msg) from e
 
         s = LaneletNetworkWrapper.round_to_cm(s)
         t = LaneletNetworkWrapper.round_to_cm(t)
 
         return s, t
+
+    @staticmethod
+    def _move_into_domain(s: float) -> float:
+        """The start of the line does not belong to the domain."""
+        return 1e-3 if s == 0 else float(s)
 
     @staticmethod
     def round_to_cm(a: float) -> float:

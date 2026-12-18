@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from simple_scenario import Vehicle
+from simple_scenario import Position, Vehicle
 from simple_scenario.rendering import create_scenario_plot_ax
 from simple_scenario.road import SyntheticRoad, StraightSegment
 
@@ -202,6 +202,37 @@ class TestVehicleOnRoad:
         vehicle = Vehicle(7, start_lat=50, start_lon=9, v0=20)
         with pytest.raises(ValueError, match="requires a lanelet2 projector"):
             vehicle.compile(road, 4, 0.1)
+
+
+class TestVehiclePosition:
+    def test_given_values_before_compile(self):
+        vehicle = Vehicle(
+            7, start_lanelet_id=1001, start_s=10, start_t=0.5, z=1.5, v0=20
+        )
+
+        assert vehicle.start == Position(lanelet_id=1001, s=10, t=0.5, z=1.5)
+        # Without a target lanelet, the target is on the lanelet of the start
+        assert vehicle.target == Position(lanelet_id=1001)
+
+    def test_resolved_values_after_compile(self):
+        vehicle = Vehicle(7, start_lanelet_id=1001, start_s=10, start_t=0, v0=20)
+        vehicle.compile(SyntheticRoad(3, 3.75, [StraightSegment(300)]), 4, 0.1)
+
+        assert (vehicle.start.lanelet_id, vehicle.start.s) == (1001, 10)
+        assert (vehicle.start.x, vehicle.start.y) == pytest.approx(
+            (vehicle.x[0], vehicle.y[0])
+        )
+        assert vehicle.target.lanelet_id == 1001
+
+    @pytest.mark.parametrize("name", ["start", "target"])
+    def test_not_available_from_data(self, name):
+        values = np.zeros(3)
+        vehicle = Vehicle.from_data(7, values, values, values, values, values)
+
+        with pytest.raises(
+            Exception, match=f"{name} position when initialized from data"
+        ):
+            getattr(vehicle, name)
 
 
 if __name__ == "__main__":

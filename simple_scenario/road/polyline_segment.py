@@ -20,9 +20,9 @@ class PolylineSegment(RoadSegment):
 
         super().__init__()
 
-        self._ref_line = np.array(ref_line).T
+        self._ref_line = np.array(ref_line, dtype=float).T
         self._offset_lines = {
-            offset: np.array(offset_line).T
+            float(offset): np.array(offset_line, dtype=float).T
             for offset, offset_line in offset_lines.items()
         }
 

@@ -263,7 +263,7 @@ class CommonroadInterface:
         # Ego initial state
         ego_initial_state = InitialState(
             position=np.array(
-                [self._ego_configuration.start_x, self._ego_configuration.start_y]
+                [self._ego_configuration.start.x, self._ego_configuration.start.y]
             ),
             velocity=0.0
             if self._ego_configuration.v0 is None
@@ -316,7 +316,7 @@ class CommonroadInterface:
         length = 0.1
         width = self._road.width
         target = np.array(
-            [self._ego_configuration.target_x, self._ego_configuration.target_y]
+            [self._ego_configuration.target.x, self._ego_configuration.target.y]
         )
 
         ref_line = self._road.array2linestring(self._road.ref_line)

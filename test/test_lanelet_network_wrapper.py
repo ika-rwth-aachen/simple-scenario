@@ -11,6 +11,7 @@ if CR_AVAILABLE:
 
     from simple_scenario import LaneletNetworkWrapper
     from simple_scenario.commonroad_interface import LaneletNetworkCreator
+    from simple_scenario.lanelet_network_wrapper import OutOfProjectionDomainError
 
 
 @pytest.fixture
@@ -104,3 +105,25 @@ class TestLaneletNetworkWrapperOfSyntheticRoad:
         assert wrapper.get_speed_limit_by_llt_id(1000) == 80
         with pytest.raises(ValueError, match="Invalid llt_id: 7"):
             wrapper.get_speed_limit_by_llt_id(7)
+
+    @pytest.mark.parametrize(("s", "t"), [(-1, 0), (101, 0), (50, 25)])
+    def test_frenet_position_outside_of_the_domain(self, wrapper, s, t):
+        """This used to abort the whole Python process."""
+        with pytest.raises(OutOfProjectionDomainError, match=f"s: {s}.00, t: {t}.00"):
+            wrapper.from_llt_frenet_to_cart(1000, s, t)
+
+    def test_cartesian_position_outside_of_the_domain(self, wrapper):
+        with pytest.raises(OutOfProjectionDomainError, match=r"x: -50\.00, y: 20\.00"):
+            wrapper.from_cart_to_ref_frenet(-50, 20)
+
+    def test_start_and_end_of_the_lanelet(self, wrapper):
+        center_line = wrapper.get_llt_centerline(1000)
+        assert wrapper.point_array_from_llt_frenet_to_cart(
+            1000, np.array([[0.0, 0.0], [100.0, 0.0]])
+        ) == pytest.approx(center_line[[0, -1]], abs=0.01)
+
+        assert wrapper.heading_along_llt(1000, np.array([0.0, 100.0])) == pytest.approx(
+            [0.3, 0.3]
+        )
+        with pytest.raises(OutOfProjectionDomainError, match=r"s: 101\.00"):
+            wrapper.heading_along_llt(1000, np.array([101.0]))

@@ -134,6 +134,34 @@ class TestVehicle:
             vehicle.render(ax)
             road.render(ax)
 
+    @pytest.mark.parametrize("missing", ["start_s", "start_t", "v0"])
+    def test_incomplete_start(self, missing):
+        arguments = {"start_lanelet_id": 1000, "start_s": 10, "start_t": 0, "v0": 20}
+        del arguments[missing]
+        vehicle = Vehicle(7, **arguments)
+        road = SyntheticRoad(3, 3.75, [StraightSegment(300)])
+
+        with pytest.raises(ValueError, match=f"Vehicle 7: {missing} is missing"):
+            vehicle.compile(road, 10, 0.1)
+
+    def test_exists_for_one_time_step(self):
+        vehicle = Vehicle(
+            7, start_lanelet_id=1000, start_s=10, start_t=0, v0=20, duration=0.1
+        )
+        vehicle.compile(SyntheticRoad(3, 3.75, [StraightSegment(300)]), 1, 0.1)
+
+        for values in (vehicle.x, vehicle.y, vehicle.heading, vehicle.v, vehicle.a):
+            assert values.shape == (10,)
+            assert np.isfinite(values[0])
+            assert np.all(np.isnan(values[1:]))
+
+    def test_invalid_trajectory_names_the_vehicle(self):
+        vehicle = Vehicle(7, start_lanelet_id=1000, start_s=250, start_t=0, v0=20)
+        road = SyntheticRoad(3, 3.75, [StraightSegment(300)])
+
+        with pytest.raises(ValueError, match="Vehicle 7: The vehicle is reaching"):
+            vehicle.compile(road, 10, 0.1)
+
 
 if __name__ == "__main__":
     tester = TestVehicle()

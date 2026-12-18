@@ -54,6 +54,18 @@ class TestSyntheticRoad:
         road.render_curvature(result_dir, plot_name=plot_name)
         road.render_heading(result_dir, plot_name=plot_name)
 
+    def test_frenet_conversion_of_arrays(self):
+        road = SyntheticRoad(1, 3.75, [StraightSegment(100, heading=np.pi / 4)])
+        centerline = road.lanelet_map.laneletLayer[1000].centerline
+        s = np.array([10.0, 20.0, 30.0])
+        t = np.array([-1.0, 0.0, 1.0])
+
+        x, y = road.from_frenet_to_cart(centerline, s, t)
+        s_converted, t_converted = road.from_cart_to_frenet(centerline, x, y)
+
+        assert np.allclose(s_converted, s)
+        assert np.allclose(t_converted, t)
+
     def test_straight_road_at_angle(self):
         result_dir = self.RESULT_DIR / "test_straight_road_at_angle"
         result_dir.mkdir(exist_ok=True)

@@ -600,6 +600,23 @@ class TestReuse:
         assert second.vehicles[0].x[0] == pytest.approx(1050)
         assert second.ego_configuration.start_x == pytest.approx(1000)
 
+    def test_given_parts_are_not_shared(self):
+        """Changing the given objects afterwards must not change the scenario."""
+        ego_configuration = self._create_ego_configuration()
+        vehicle = self._create_vehicle()
+        scenario = self._create_scenario(ego_configuration, [vehicle])
+
+        assert scenario.vehicles[0] is not vehicle
+        assert scenario.ego_configuration is not ego_configuration
+
+        road = SyntheticRoad(3, 3.75, [StraightSegment(500)], x0=1000)
+        vehicle.compile(road, 2, 0.1)
+        ego_configuration.compile(road)
+
+        assert scenario.vehicles[0].x.shape == (40,)
+        assert scenario.vehicles[0].x[0] == pytest.approx(50)
+        assert scenario.ego_configuration.start_x == pytest.approx(0)
+
     def test_compile_again(self):
         """The positions of the first road must not be mistaken for the given ones."""
         ego_configuration = self._create_ego_configuration()

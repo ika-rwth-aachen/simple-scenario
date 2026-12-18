@@ -324,15 +324,13 @@ class Scenario(Renderable):
         Create absolute cartesian trajectories
         """
 
-        # They belong to another scenario or road, if they have been compiled before
-        if self._ego_configuration.compiled:
-            self._ego_configuration = self._ego_configuration.copy()
+        # Always compile copies: the given objects may be used in other scenarios
+        # or changed by the caller afterwards. Vehicles from data are not compiled.
+        self._ego_configuration = self._ego_configuration.copy()
         self._ego_configuration.compile(self._road)
 
         self._vehicles = [
-            vehicle.copy()
-            if vehicle.compiled and not vehicle.initialized_from_data
-            else vehicle
+            vehicle if vehicle.initialized_from_data else vehicle.copy()
             for vehicle in self._vehicles
         ]
         for vehicle in self._vehicles:

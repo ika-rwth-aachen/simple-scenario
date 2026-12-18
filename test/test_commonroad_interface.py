@@ -252,7 +252,9 @@ class TestReadScenario:
             "van",
             "medium",
         ]
-        for vehicle, loaded_vehicle in zip(vehicles, loaded.vehicles, strict=True):
+        for vehicle, loaded_vehicle in zip(
+            scenario.vehicles, loaded.vehicles, strict=True
+        ):
             assert loaded_vehicle.length == pytest.approx(vehicle.length, abs=1e-3)
             assert loaded_vehicle.width == pytest.approx(vehicle.width, abs=1e-3)
             for name in ("x", "y", "heading", "v", "a"):

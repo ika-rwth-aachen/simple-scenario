@@ -429,6 +429,7 @@ class SyntheticRoad(Road):
             right_lanes=self.n_lanes,
             lane_width=self.lane_width,
         )
+        road.add_type(xodr.RoadType.motorway, speed=self.speed_limit, speed_unit="km/h")
 
         # Add road
         odr.add_road(road)

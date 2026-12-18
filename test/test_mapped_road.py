@@ -41,6 +41,13 @@ class TestMappedRoad:
 
         self._stress_test(test_name, road, result_dir)
 
+    def test_opendrive_map_is_unchanged(self, tmp_path):
+        road = MappedRoad(self.OPENDRIVE_MAP, self.LANELET2_MAP)
+
+        odr_path = road.save_opendrive_map(tmp_path)
+
+        assert odr_path.read_bytes() == self.OPENDRIVE_MAP.read_bytes()
+
     def test_mapped_road_wrong_file(self):
         invalid_map = "doesnotexist"
 

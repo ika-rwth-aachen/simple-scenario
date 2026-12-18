@@ -7,6 +7,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from commonroad.scenario.traffic_sign import SupportedTrafficSignCountry
+from commonroad.scenario.traffic_sign_interpreter import TrafficSignInterpreter
 
 if TYPE_CHECKING:
     from commonroad_clcs.pycrccosy import CurvilinearCoordinateSystem
@@ -15,7 +16,6 @@ if TYPE_CHECKING:
 from .frenet_frame import create_frenet_frame
 from .neighbour_lanes import NeighbourLanes
 from .surrounding_vehicles import SurroundingVehicles
-from .traffic_sign_interpreter_fixed import TrafficSigInterpreterFixed
 from .out_of_projection_domain_exception import OutOfProjectionDomainError
 
 
@@ -37,7 +37,7 @@ class LaneletNetworkWrapper:
 
         self._frenet_frames = {"ref": self._create_frenet_frame(self._ref_line)}
 
-        self._traffic_sign_interpreter = TrafficSigInterpreterFixed(
+        self._traffic_sign_interpreter = TrafficSignInterpreter(
             SupportedTrafficSignCountry.ZAMUNDA, self._lanelet_network
         )
 
@@ -56,9 +56,13 @@ class LaneletNetworkWrapper:
     @lru_cache(maxsize=100000)
     def find_lanelet_id_by_position(self, x: float, y: float) -> int:
         # Assumption: there are not overlapping lanelets
-        llt_id = self._lanelet_network.find_lanelet_by_position([[x, y]])[0][0]
+        llt_ids = self._lanelet_network.find_lanelet_by_position([[x, y]])[0]
 
-        return llt_id
+        if not llt_ids:
+            msg = f"The position is not on any lanelet (x: {x:.2f}, y: {y:.2f})."
+            raise ValueError(msg)
+
+        return llt_ids[0]
 
     def get_lanelet_by_id(self, llt_id: int) -> Lanelet:
         self._check_llt_id(llt_id)
@@ -66,12 +70,12 @@ class LaneletNetworkWrapper:
         return self._lanelets_by_llt_id[llt_id]
 
     def get_speed_limit_by_pos(self, x: float, y: float) -> float:
-        lanelet_id = self.find_lanelet_id_by_position(x, y)
-        speed_limit = self._traffic_sign_interpreter.speed_limit(
-            frozenset([lanelet_id])
-        )
+        return self.get_speed_limit_by_llt_id(self.find_lanelet_id_by_position(x, y))
 
-        return speed_limit
+    def get_speed_limit_by_llt_id(self, llt_id: int) -> float:
+        self._check_llt_id(llt_id)
+
+        return self._traffic_sign_interpreter.speed_limit(frozenset([llt_id]))
 
     # -- Neighbour lanes --
 
@@ -331,7 +335,7 @@ class LaneletNetworkWrapper:
         self._check_llt_id(llt_id)
         self._check_1d_array(s_array)
 
-        frenet_cs = self._frenet_frames[llt_id]
+        frenet_cs = self._get_llt_frenet_frame(llt_id)
 
         tangents = np.array([frenet_cs.tangent(s) for s in s_array])
         tangent_headings = np.arctan2(tangents[:, 1], tangents[:, 0])

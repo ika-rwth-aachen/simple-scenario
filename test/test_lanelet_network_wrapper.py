@@ -1,13 +1,16 @@
+import numpy as np
 import pytest
 
 from pathlib import Path
 
 from simple_scenario import CR_AVAILABLE
+from simple_scenario.road import StraightSegment, SyntheticRoad
 
 if CR_AVAILABLE:
     from commonroad.common.file_reader import CommonRoadFileReader
 
     from simple_scenario import LaneletNetworkWrapper
+    from simple_scenario.commonroad_interface import LaneletNetworkCreator
 
 
 @pytest.fixture
@@ -79,3 +82,25 @@ class TestLaneletNetworkWrapper:
             lanelet_network_wrapper._find_adjacent_vehicles(  # noqa: SLF001
                 "hi", None, None, None, None
             )
+
+
+@pytest.mark.skipif(not CR_AVAILABLE, reason="commonroad extra is not installed")
+class TestLaneletNetworkWrapperOfSyntheticRoad:
+    @pytest.fixture
+    def wrapper(self):
+        road = SyntheticRoad(2, 4, [StraightSegment(100, heading=0.3)], speed_limit=80)
+        return LaneletNetworkWrapper(LaneletNetworkCreator(road).lanelet_network)
+
+    def test_heading_along_llt(self, wrapper):
+        """It used to work only after another conversion on the same lanelet."""
+        heading = wrapper.heading_along_llt(1001, np.array([10.0, 50.0]))
+        assert heading == pytest.approx([0.3, 0.3])
+
+    def test_position_off_the_road(self, wrapper):
+        with pytest.raises(ValueError, match=r"x: -50\.00, y: 20\.00"):
+            wrapper.find_lanelet_id_by_position(-50, 20)
+
+    def test_speed_limit(self, wrapper):
+        assert wrapper.get_speed_limit_by_llt_id(1000) == 80
+        with pytest.raises(ValueError, match="Invalid llt_id: 7"):
+            wrapper.get_speed_limit_by_llt_id(7)

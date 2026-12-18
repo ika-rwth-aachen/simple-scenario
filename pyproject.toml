@@ -93,11 +93,6 @@ testpaths = [
     "tutorials",
 ]
 
-[tool.ruff]
-exclude = [
-    "simple_scenario/lanelet_network_wrapper/traffic_sign_interpreter_fixed.py"
-]
-
 [tool.ruff.lint]
 select = [
     "AIR001",

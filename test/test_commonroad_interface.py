@@ -4,7 +4,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from simple_scenario import CR_AVAILABLE, Scenario
+from simple_scenario import CR_AVAILABLE, EgoConfiguration, Scenario, Vehicle
+from simple_scenario.road import (
+    ArcSegment,
+    ClothoidSegment,
+    StraightSegment,
+    SyntheticRoad,
+)
 
 pytestmark = pytest.mark.skipif(
     not CR_AVAILABLE, reason="commonroad extra is not installed"
@@ -104,3 +110,170 @@ class TestCommonroadInterface:
         step = 27
         assert prediction.center_lanelet_assignment[step] == {1001}
         assert prediction.shape_lanelet_assignment[step] == {1001, 1002}
+
+
+def create_scenario(*, road=None, vehicles=None, ego_configuration=None, **kwargs):
+    ego_configuration = ego_configuration or EgoConfiguration(
+        start_lanelet_id=1000,
+        start_s=10,
+        start_t=0,
+        v0=20,
+        target_lanelet_id=1001,
+        target_s=400,
+        target_t=0,
+    )
+    return Scenario(
+        "test",
+        road or SyntheticRoad(3, 3.75, [StraightSegment(500)], 120),
+        ego_configuration,
+        vehicles or [create_vehicle(7)],
+        duration=4,
+        **kwargs,
+    )
+
+
+def create_vehicle(vehicle_id, start_s=50, **kwargs):
+    return Vehicle(
+        vehicle_id, start_lanelet_id=1001, start_s=start_s, start_t=0, v0=20, **kwargs
+    )
+
+
+class TestWriteScenario:
+    @pytest.mark.parametrize(
+        "segments",
+        [
+            [StraightSegment(500, heading=0.3)],
+            [StraightSegment(100), ClothoidSegment(3), ArcSegment(500, 300)],
+        ],
+        ids=["straight", "curve"],
+    )
+    def test_goal_region_is_at_the_target(self, segments):
+        scenario = create_scenario(road=SyntheticRoad(3, 3.75, segments))
+        ego = scenario.ego_configuration
+
+        goal = scenario.get_cr_interface().planning_problem.goal.state_list[0].position
+
+        # The goal region covers the whole road, so only compare the position along the road
+        offset = goal.center - np.array([ego.target_x, ego.target_y])
+        along_road = np.array([np.cos(goal.orientation), np.sin(goal.orientation)])
+        assert offset @ along_road == pytest.approx(0, abs=0.02)
+        assert np.linalg.norm(offset) < 3.75
+
+    @pytest.mark.parametrize(("target_s", "goal_s"), [(0, 0), (500, 500), (505, 500)])
+    def test_goal_region_at_the_ends_of_the_road(self, target_s, goal_s):
+        """This used to abort the whole Python process."""
+        ego_configuration = EgoConfiguration(
+            start_lanelet_id=1000, start_s=0, start_t=0, target_s=target_s, target_t=0
+        )
+        scenario = create_scenario(ego_configuration=ego_configuration)
+        goal = scenario.get_cr_interface().planning_problem.goal.state_list[0].position
+        assert goal.center == pytest.approx([goal_s, -1.5 * 3.75])
+
+    def test_obstacles_have_the_order_of_the_vehicles(self):
+        """simple-simulation relies on it, because the ids of the obstacles are different."""
+        vehicles = [
+            create_vehicle(i, start_s=s) for i, s in ((9, 50), (3, 150), (5, 100))
+        ]
+        obstacles = (
+            create_scenario(vehicles=vehicles)
+            .get_cr_interface()
+            .scenario.dynamic_obstacles
+        )
+
+        assert [o.initial_state.position[0] for o in obstacles] == [50, 150, 100]
+
+    def test_vehicle_with_a_single_time_step(self, tmp_path):
+        vehicles = [create_vehicle(7, duration=0.1), create_vehicle(8, start_s=100)]
+        scenario = create_scenario(vehicles=vehicles)
+
+        obstacles = scenario.get_cr_interface().scenario.dynamic_obstacles
+        assert obstacles[0].prediction is None
+        assert obstacles[1].prediction is not None
+        assert scenario.is_feasible()
+        # The file writer checks the xml schema
+        scenario.get_cr_interface().to_xml(tmp_path)
+
+    def test_vehicle_without_trajectory(self):
+        scenario = create_scenario(vehicles=[create_vehicle(7, duration=0)])
+        with pytest.raises(ValueError, match="Vehicle 7 has no trajectory"):
+            scenario.get_cr_interface()
+
+    def test_mapped_road_is_not_supported(self):
+        config_file = Path(__file__).parent / "assets/synthetic-curve/lane_change.json"
+        scenario = Scenario.from_config_file(config_file)
+        with pytest.raises(NotImplementedError, match="MappedRoad"):
+            scenario.get_cr_interface()
+
+
+class TestReadScenario:
+    @staticmethod
+    def _round_trip(scenario, directory):
+        return Scenario.from_cr_xml(scenario.get_cr_interface().to_xml(directory))
+
+    @pytest.mark.parametrize("heading", [0, 0.3, -2.5])
+    def test_road_and_ego(self, tmp_path, heading):
+        road = SyntheticRoad(
+            3, 3.75, [StraightSegment(500, heading=heading)], 120, x0=100, y0=50
+        )
+        scenario = create_scenario(road=road)
+        loaded = self._round_trip(scenario, tmp_path)
+
+        assert loaded.road.n_lanes == 3
+        assert loaded.road.lane_width == pytest.approx(3.75, abs=1e-3)
+        assert loaded.road.speed_limit == 120
+        assert loaded.road.ref_line[[0, -1]] == pytest.approx(
+            road.ref_line[[0, -1]], abs=0.01
+        )
+
+        ego, loaded_ego = scenario.ego_configuration, loaded.ego_configuration
+        assert loaded_ego.start_lanelet_id == ego.start_lanelet_id
+        assert loaded_ego.v0 == pytest.approx(ego.v0)
+        assert loaded_ego.start_s == pytest.approx(ego.start_s, abs=0.02)
+        assert loaded_ego.start_t == pytest.approx(ego.start_t, abs=0.02)
+        # CommonRoad does not know the target lane, so the lane of the ego is used
+        assert loaded_ego.target_lanelet_id == ego.start_lanelet_id
+        assert loaded_ego.target_s == pytest.approx(ego.target_s, abs=0.02)
+        assert loaded_ego.target_t == 0
+
+    def test_vehicles(self, tmp_path):
+        vehicles = [
+            create_vehicle(1, a0=-2),
+            create_vehicle(2, 100, vehicle_type_name="custom", length=12, width=2.5),
+            create_vehicle(3, 150, vehicle_type_name="van"),
+            create_vehicle(4, 200, duration=2),
+        ]
+        scenario = create_scenario(vehicles=vehicles)
+        loaded = self._round_trip(scenario, tmp_path)
+
+        assert loaded.duration == scenario.duration
+        assert [v.vehicle_type_name for v in loaded.vehicles] == [
+            "medium",
+            "custom",
+            "van",
+            "medium",
+        ]
+        for vehicle, loaded_vehicle in zip(vehicles, loaded.vehicles, strict=True):
+            assert loaded_vehicle.length == pytest.approx(vehicle.length, abs=1e-3)
+            assert loaded_vehicle.width == pytest.approx(vehicle.width, abs=1e-3)
+            for name in ("x", "y", "heading", "v", "a"):
+                assert getattr(loaded_vehicle, name) == pytest.approx(
+                    getattr(vehicle, name), abs=2e-3, nan_ok=True
+                )
+
+    def test_curved_road_is_not_supported(self, tmp_path):
+        road = SyntheticRoad(
+            1, 3.75, [StraightSegment(100), ClothoidSegment(3), ArcSegment(500, 300)]
+        )
+        vehicle = Vehicle(7, start_lanelet_id=1000, start_s=50, start_t=0, v0=20)
+        ego_configuration = EgoConfiguration(
+            start_lanelet_id=1000,
+            start_s=10,
+            start_t=0,
+            v0=20,
+            target_s=400,
+            target_t=0,
+        )
+        scenario = Scenario("test", road, ego_configuration, [vehicle], duration=4)
+
+        with pytest.raises(NotImplementedError, match="straight roads"):
+            self._round_trip(scenario, tmp_path)

@@ -1,5 +1,4 @@
 import numpy as np
-import warnings
 
 from commonroad.scenario.lanelet import (
     LaneletNetwork,
@@ -7,10 +6,12 @@ from commonroad.scenario.lanelet import (
     LaneletType,
     LineMarking,
 )
-from commonroad.scenario.traffic_sign import TrafficSignElement, TrafficSignIDZamunda
-from commonroad_clcs.pycrccosy import CurvilinearCoordinateSystem
+from commonroad.scenario.traffic_sign import (
+    TrafficSign,
+    TrafficSignElement,
+    TrafficSignIDZamunda,
+)
 
-from .traffic_sign_fixed import TraffiSignFixed
 from ..road.synthetic_road import SyntheticRoad
 
 
@@ -40,6 +41,19 @@ class LaneletNetworkCreator:
         lanelet_min_id = 1000
         lanelet_ids = range(lanelet_min_id, n_lanes + lanelet_min_id)
 
+        # (Virtual) speed limit sign, valid for all lanelets
+        speed_limit_traffic_sign = TrafficSign(
+            max(lanelet_ids) + 100,
+            [
+                TrafficSignElement(
+                    TrafficSignIDZamunda["MAX_SPEED"], [str(road.speed_limit)]
+                )
+            ],
+            {lanelet_min_id},
+            position=np.array([0, 0]),
+            virtual=True,
+        )
+
         for i_lanelet, lanelet_id in enumerate(lanelet_ids):
             # Neighbours
             if (lanelet_id - 1) in lanelet_ids:
@@ -59,19 +73,6 @@ class LaneletNetworkCreator:
                 adj_left = None
                 adj_left_direction = False
                 left_marking = LineMarking.SOLID
-
-            # (Virtual) speed limit sign
-            speed_limit_traffic_sign = TraffiSignFixed(
-                max(lanelet_ids) + 100,
-                [
-                    TrafficSignElement(
-                        TrafficSignIDZamunda["MAX_SPEED"], [str(road.speed_limit)]
-                    )
-                ],
-                {lanelet_id},
-                position=np.array([0, 0]),
-                virtual=True,
-            )
 
             # Select lines
             left_line_offset = offsets[2 + 2 * i_lanelet]
@@ -95,36 +96,15 @@ class LaneletNetworkCreator:
                 line_marking_left_vertices=left_marking,
                 line_marking_right_vertices=right_marking,
                 lanelet_type={LaneletType.HIGHWAY},
-                traffic_signs={speed_limit_traffic_sign},
+                traffic_signs={speed_limit_traffic_sign.traffic_sign_id},
             )
 
             lanelet_list.append(lanelet)
 
-        # Create lanelet
-        # cleanup_ids would remove the traffic signs, because they are added to the network afterwards
+        # cleanup_ids would remove the references to the traffic sign, because it is added afterwards
         lanelet_network = LaneletNetwork.create_from_lanelet_list(
             lanelet_list, cleanup_ids=False
         )
-
-        # Add traffic signs
-        for lanelet in lanelet_list:
-            for ts in lanelet.traffic_signs:
-                # Catch warning that the traffic light is added multiple times to each lanelet.
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore", category=UserWarning)
-                    lanelet_network.add_traffic_sign(
-                        ts, set()
-                    )  # references already existant in lanelet, but traffic sign object missing
+        lanelet_network.add_traffic_sign(speed_limit_traffic_sign, set(lanelet_ids))
 
         return lanelet_network
-
-    @staticmethod
-    def arc_heading_at_s(
-        curvilinear_cs: CurvilinearCoordinateSystem, s: float
-    ) -> float:
-        """Returns tangent angle at s in rad"""
-
-        tanget_vector = curvilinear_cs.tangent(s)
-        orientation = np.arctan2(tanget_vector[1], tanget_vector[0])
-
-        return orientation

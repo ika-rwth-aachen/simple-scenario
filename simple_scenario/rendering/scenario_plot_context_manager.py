@@ -43,7 +43,7 @@ def get_rcParams(dpi: int = 600, hide_ticks: bool = False) -> dict:  # noqa: N80
 def create_plot_ax(
     plot_dir: str | Path, plot_name: str, dpi: int = 600, figw: int = 9, figh: int = 9
 ) -> plt.Axes:
-    if not isinstance(plot_dir, (Path, str)):
+    if not isinstance(plot_dir, Path | str):
         msg = "'plot_dir' must be str or Path"
         raise TypeError(msg)
     plot_dir = Path(plot_dir)
@@ -77,7 +77,7 @@ def create_scenario_plot_ax(  # noqa: PLR0912
     hide_grid: bool = False,
     clean: bool = False,
 ) -> plt.Axes:
-    if not isinstance(plot_dir, (Path, str)):
+    if not isinstance(plot_dir, Path | str):
         msg = "'plot_dir' must be str or Path"
         raise TypeError(msg)
     plot_dir = Path(plot_dir)
@@ -94,7 +94,7 @@ def create_scenario_plot_ax(  # noqa: PLR0912
         hide_grid = True
 
     if plot_dir:
-        if not isinstance(plot_dir, (Path, str)):
+        if not isinstance(plot_dir, Path | str):
             msg = "'plot_dir' must be str or Path"
             raise TypeError(msg)
         plot_dir = Path(plot_dir)

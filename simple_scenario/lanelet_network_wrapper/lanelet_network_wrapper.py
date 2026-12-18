@@ -6,12 +6,13 @@ from copy import deepcopy
 from functools import lru_cache
 from typing import TYPE_CHECKING
 
-from commonroad_dc.geometry.util import resample_polyline
-from commonroad_dc.pycrccosy import CurvilinearCoordinateSystem
+from commonroad.scenario.traffic_sign import SupportedTrafficSignCountry
 
 if TYPE_CHECKING:
+    from commonroad_clcs.pycrccosy import CurvilinearCoordinateSystem
     from commonroad.scenario.lanelet import Lanelet, LaneletNetwork
 
+from .frenet_frame import create_frenet_frame
 from .neighbour_lanes import NeighbourLanes
 from .surrounding_vehicles import SurroundingVehicles
 from .traffic_sign_interpreter_fixed import TrafficSigInterpreterFixed
@@ -37,7 +38,7 @@ class LaneletNetworkWrapper:
         self._frenet_frames = {"ref": self._create_frenet_frame(self._ref_line)}
 
         self._traffic_sign_interpreter = TrafficSigInterpreterFixed(
-            "ZAM", self._lanelet_network
+            SupportedTrafficSignCountry.ZAMUNDA, self._lanelet_network
         )
 
     # -- General access to the map --
@@ -360,13 +361,7 @@ class LaneletNetworkWrapper:
     ) -> CurvilinearCoordinateSystem:
         LaneletNetworkWrapper._check_2d_array(polyline)
 
-        reference_line = resample_polyline(polyline, sampling_dist)
-
-        frenet_frame = CurvilinearCoordinateSystem(reference_line)
-
-        frenet_frame.compute_and_set_curvature()
-
-        return frenet_frame
+        return create_frenet_frame(polyline, sampling_dist)
 
     @staticmethod
     def _pt_array_to_cart(
@@ -425,7 +420,9 @@ class LaneletNetworkWrapper:
             msg = f"s is too high ({s} > {frenet_cs.length()})"
             raise OutOfProjectionDomainError(msg)
 
-        plist = frenet_cs.convert_list_of_points_to_cartesian_coords([[s, t]], 1)
+        plist = frenet_cs.convert_list_of_points_to_cartesian_coords(
+            [np.array([s, t], dtype=float)], 1
+        )
         x = plist[0][0]
         y = plist[0][1]
 
@@ -438,7 +435,9 @@ class LaneletNetworkWrapper:
     def _to_frenet(
         frenet_cs: CurvilinearCoordinateSystem, x: float, y: float
     ) -> tuple[float, float]:
-        plist = frenet_cs.convert_list_of_points_to_curvilinear_coords([[x, y]], 1)
+        plist = frenet_cs.convert_list_of_points_to_curvilinear_coords(
+            [np.array([x, y], dtype=float)], 1
+        )
         s = plist[0][0]
         t = plist[0][1]
 

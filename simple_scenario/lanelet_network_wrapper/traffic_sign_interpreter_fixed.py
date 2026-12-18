@@ -35,10 +35,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 from functools import lru_cache
 from typing import Union, FrozenSet
-from commonroad.scenario.traffic_sign_interpreter import TrafficSigInterpreter
+from commonroad.scenario.traffic_sign_interpreter import TrafficSignInterpreter
 
 
-class TrafficSigInterpreterFixed(TrafficSigInterpreter):
+class TrafficSigInterpreterFixed(TrafficSignInterpreter):
     """
     Fix speed limit look up (expects ID instead of traffic sign, but this is only available in the scenario if it is saved once to XML before).
     During creation, the TrafficSign is needed..

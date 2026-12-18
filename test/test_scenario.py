@@ -296,6 +296,16 @@ class TestScenario:
         # Check feasibility
         self._check_feasible(scenario)
 
+    def test_render_gif_height_is_rounded(self, tmp_path):
+        """With this road length, height * dpi is slightly below a whole number."""
+        road = SyntheticRoad(2, 3.5, [StraightSegment(610)], speed_limit=60)
+        ego_configuration = EgoConfiguration(
+            1001, 100, 0, target_s=241.524, target_t=0, v0=8.33
+        )
+        scenario = Scenario("gif", road, ego_configuration, [], duration=0.2)
+
+        assert scenario.render_gif(tmp_path).exists()
+
     def test_load_from_config(self):
         result_dir = self.RESULT_DIR / "test_load_from_config"
         result_dir.mkdir(exist_ok=True)

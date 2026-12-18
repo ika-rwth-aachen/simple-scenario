@@ -16,19 +16,19 @@ maintainers = [
 description = "Quickly generate prototype test scenarios for automated driving"
 readme = "README.md"
 license = {text = "MIT"}
-requires-python = ">=3.8"
-version = "1.0.1"
+requires-python = ">=3.12"
+version = "2.0.0"
 dependencies = [
     "commonroad-vehicle-models==3.0.2",
-    "lanelet2>=1.2.2",
+    "lanelet2>=1.2.3",
     "loguru>=0.7.3",
     "lxml>=5.3.1",
-    "matplotlib>=3.7.5",
-    "numpy>=1.24.4",
+    "matplotlib>=3.9",
+    "numpy>=2.0",
     "pillow>=10.4.0",
-    "pyclothoids>=0.1.5",
-    "pyproj>=3.5.0",
-    "scenariogeneration>=0.14.9",
+    "pyclothoids>=0.2.0",
+    "pyproj>=3.7",
+    "scenariogeneration>=0.16",
     "tqdm>=4.67.1",
     "typer>=0.15.2",
 ]
@@ -37,14 +37,17 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering",
 ]
 
 [project.optional-dependencies]
 commonroad = [
-    "commonroad-drivability-checker==2022.1",
-    "commonroad-io==2022.1",
-    "shapely==1.8.5.post1",
+    "commonroad-clcs==2025.2.0",
+    "commonroad-drivability-checker==2025.4.0",
+    "commonroad-io==2024.3",  # the drivability checker does not work with 2026.1
+    "shapely>=2.0.6",
 ]
 lxd = [
     "lxd-io>=0.4.5",

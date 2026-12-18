@@ -1,29 +1,32 @@
 from __future__ import annotations
 
-import numpy as np
+import re
 import warnings
+
+import numpy as np
 
 from loguru import logger
 from typing import TYPE_CHECKING
 
-from commonroad.common.file_reader import DynamicObstacleFactory
 from commonroad.common.file_writer import CommonRoadFileWriter, OverwriteExistingFile
-from commonroad.common.util import AngleInterval, Interval
+from commonroad.common.reader.file_reader_xml import DynamicObstacleFactory
+from commonroad.common.util import AngleInterval, FileFormat, Interval
 from commonroad.planning.planning_problem import PlanningProblem, PlanningProblemSet
 from commonroad.scenario.scenario import Scenario, ScenarioID, Tag
-from commonroad.scenario.trajectory import State, Trajectory
+from commonroad.scenario.state import CustomState, InitialState
+from commonroad.scenario.trajectory import Trajectory
 from commonroad.scenario.obstacle import DynamicObstacle, ObstacleType
 from commonroad.geometry.shape import Rectangle
 from commonroad.planning.goal import GoalRegion
 from commonroad.prediction.prediction import TrajectoryPrediction
-from commonroad_dc.pycrccosy import CurvilinearCoordinateSystem
-from commonroad_dc.geometry.util import resample_polyline
 
 from .lanelet_network_creator import LaneletNetworkCreator
 
 from ..lanelet_network_wrapper import LaneletNetworkWrapper
+from ..lanelet_network_wrapper.frenet_frame import create_frenet_frame
 
 if TYPE_CHECKING:
+    from commonroad_clcs.pycrccosy import CurvilinearCoordinateSystem
     from pathlib import Path
     from ..ego_configuration import EgoConfiguration
     from ..road.synthetic_road import SyntheticRoad
@@ -123,7 +126,7 @@ class CommonroadInterface:
             )
         return self._speed_limit_kph
 
-    def _compile(self, configuration_id: int = 0) -> None:
+    def _compile(self, configuration_id: int = 1) -> None:
         """
         More information: https://gitlab.lrz.de/tum-cps/commonroad-scenarios/-/blob/master/documentation/XML_commonRoad_2020a.pdf
         """
@@ -150,11 +153,12 @@ class CommonroadInterface:
 
         # ScenarioID
         # Test if the scenario_id is already a valid CR ID
-        warnings.filterwarnings("error")
         try:
-            scenario_id = ScenarioID.from_benchmark_id(
-                self._scenario_config["scenario_id"], "2020a"
-            )
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", category=UserWarning)
+                scenario_id = ScenarioID.from_benchmark_id(
+                    self._scenario_config["scenario_id"], "2020a"
+                )
         except UserWarning:
             map_name = f"{self._scenario_config['scenario_id']}"
             obstacle_behaviour = (
@@ -163,12 +167,10 @@ class CommonroadInterface:
             scenario_id = ScenarioID(
                 configuration_id=configuration_id,
                 map_name=map_name,
-                map_id=0,
+                map_id=1,
                 obstacle_behavior=obstacle_behaviour,
-                prediction_id=0,
+                prediction_id=1,
             )
-
-        warnings.filterwarnings("default")
 
         # Scenario
         scenario_dt = self._scenario_config["dt"]
@@ -218,7 +220,9 @@ class CommonroadInterface:
                 if np.isnan(vehicle.x[timestep]):
                     continue
 
-                state = State(
+                # The initial state must be an InitialState, the trajectory states must not
+                state_class = InitialState if initial_state is None else CustomState
+                state = state_class(
                     position=np.array([vehicle.x[timestep], vehicle.y[timestep]]),
                     velocity=vehicle.v[timestep],
                     orientation=vehicle.heading[timestep],
@@ -270,8 +274,8 @@ class CommonroadInterface:
             prediction = TrajectoryPrediction(
                 trajectory=moving_object_trajectory,
                 shape=moving_object_shape,
-                center_lanelet_assignment=shape_lanelet_assignment,
-                shape_lanelet_assignment=center_lanelet_assignment,
+                center_lanelet_assignment=center_lanelet_assignment,
+                shape_lanelet_assignment=shape_lanelet_assignment,
             )
 
             moving_object_obstacle = DynamicObstacle(
@@ -295,17 +299,17 @@ class CommonroadInterface:
         planning_problem_id = self._generate_object_id()
 
         # Ego initial state
-        ego_initial_state = State(
+        ego_initial_state = InitialState(
             position=np.array(
                 [self._ego_configuration.start_x, self._ego_configuration.start_y]
             ),
-            velocity=self._ego_configuration.v0,
+            velocity=0.0
+            if self._ego_configuration.v0 is None
+            else self._ego_configuration.v0,
             orientation=self._ego_configuration.start_heading,
             yaw_rate=0.0,
             slip_angle=0.0,
             time_step=0,
-            steering_angle=0.0,
-            steering_angle_speed=0.0,
         )
 
         # Goal regions
@@ -322,12 +326,10 @@ class CommonroadInterface:
         goal_area_pos_t = -goal_area_width / 2
 
         # To cart
-        ref_line_frenet_cs = CurvilinearCoordinateSystem(
-            resample_polyline(self._road.ref_line, 0.5)
-        )
+        ref_line_frenet_cs = create_frenet_frame(self._road.ref_line)
         goal_area_center_cart = np.array(
             ref_line_frenet_cs.convert_list_of_points_to_cartesian_coords(
-                [[goal_area_pos_s, goal_area_pos_t]], 1
+                [np.array([goal_area_pos_s, goal_area_pos_t], dtype=float)], 1
             )[0]
         )
 
@@ -341,7 +343,7 @@ class CommonroadInterface:
             center=goal_area_center_cart,
         )
 
-        road_end_goal_state = State(
+        road_end_goal_state = CustomState(
             position=goal_shape,
             time_step=Interval(0, max_time_step),
             orientation=AngleInterval(
@@ -356,18 +358,40 @@ class CommonroadInterface:
         planning_problem = PlanningProblem(
             planning_problem_id, ego_initial_state, goal_region
         )
+        # CR only accepts a planning problem with velocity, but v0 is optional here (e.g. to check the feasibility).
+        # So do not pretend to know it.
+        planning_problem.initial_state.velocity = self._ego_configuration.v0
         planning_problem_set = PlanningProblemSet([planning_problem])
 
         self._cr_planning_problem_set = planning_problem_set
 
         return self._cr_planning_problem_set
 
+    @property
+    def _xml_file_stem(self) -> str:
+        """
+        File name of the xml, based on the original scenario id.
+
+        The CR scenario id is not used, because CR removes all special characters from it. Different scenarios
+        could end up with the same file name.
+        """
+        scenario_id = self._scenario_config["scenario_id"]
+        if re.fullmatch(r"(C-)?[A-Z]{3}_.+-\d+(_\d+(_[STPI](-\d+)+)?)?", scenario_id):
+            return scenario_id
+        return f"ZAM_{scenario_id}-0_0_T-0"
+
     def to_xml(self, xml_save_dir: Path) -> Path:
-        xml_save_path = xml_save_dir / f"{self._cr_scenario.scenario_id}.xml"
+        xml_save_path = xml_save_dir / f"{self._xml_file_stem}.xml"
+
+        if self._ego_configuration.v0 is None:
+            msg = "The ego configuration needs v0 to export the scenario to cr xml."
+            raise ValueError(msg)
 
         logger.info("Write scenario to cr xml: {}", xml_save_path)
         file_writer = CommonRoadFileWriter(
-            self._cr_scenario, self._cr_planning_problem_set
+            self._cr_scenario,
+            self._cr_planning_problem_set,
+            file_format=FileFormat.XML,
         )
         file_writer.write_to_file(
             str(xml_save_path), OverwriteExistingFile.SKIP, check_validity=True

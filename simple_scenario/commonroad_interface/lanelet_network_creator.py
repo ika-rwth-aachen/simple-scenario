@@ -8,8 +8,7 @@ from commonroad.scenario.lanelet import (
     LineMarking,
 )
 from commonroad.scenario.traffic_sign import TrafficSignElement, TrafficSignIDZamunda
-from commonroad_dc.pycrccosy import CurvilinearCoordinateSystem
-from shapely.errors import ShapelyDeprecationWarning
+from commonroad_clcs.pycrccosy import CurvilinearCoordinateSystem
 
 from .traffic_sign_fixed import TraffiSignFixed
 from ..road.synthetic_road import SyntheticRoad
@@ -102,9 +101,10 @@ class LaneletNetworkCreator:
             lanelet_list.append(lanelet)
 
         # Create lanelet
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", category=ShapelyDeprecationWarning)
-            lanelet_network = LaneletNetwork.create_from_lanelet_list(lanelet_list)
+        # cleanup_ids would remove the traffic signs, because they are added to the network afterwards
+        lanelet_network = LaneletNetwork.create_from_lanelet_list(
+            lanelet_list, cleanup_ids=False
+        )
 
         # Add traffic signs
         for lanelet in lanelet_list:

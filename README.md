@@ -73,8 +73,6 @@ simple-scenario create demo/cutout_example.json
 
 ## commonroad-extra
 
-> :warning: *Needs python version 3.8*
-
 ```bash
 pip install simple-scenario[commonroad]
 ```

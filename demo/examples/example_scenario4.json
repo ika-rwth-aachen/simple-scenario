@@ -10,7 +10,6 @@
       }
     ],
     "speed_limit": 120,
-    "goal_position": 350,
     "x0": 0,
     "y0": 0
   },
@@ -18,6 +17,8 @@
     "start_lanelet_id": 1000,
     "start_s": 50,
     "start_t": 0,
+    "target_s": 350,
+    "target_t": 0,
     "v0": 27.78,
     "vehicle_type_name": "medium"
   },

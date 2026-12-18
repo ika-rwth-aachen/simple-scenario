@@ -118,11 +118,11 @@ class Vehicle(Renderable):
             msg = "Vehicle type is not available"
             raise ValueError(msg)
 
-        if vehicle_type_name == "custom" and length is None and width is None:
+        if vehicle_type_name == "custom" and (length is None or width is None):
             msg = "If vehicle type is 'custom', parameters 'length' and 'width' must be not None"
             raise ValueError(msg)
 
-        if vehicle_type_name != "custom" and length is not None and width is not None:
+        if vehicle_type_name != "custom" and (length is not None or width is not None):
             msg = "If vehicle type is not 'custom', parameters 'length' and 'width' must be None"
             raise ValueError(msg)
 
@@ -210,6 +210,7 @@ class Vehicle(Renderable):
             vehicle_parameters = self.get_vehicle_parameters_of_vehicle_type(
                 vehicle_type_name
             )
+            self._vehicle_parameters = vehicle_parameters
             self._length = vehicle_parameters.l
             self._width = vehicle_parameters.w
         self._depends_on_ego = depends_on_ego
@@ -512,7 +513,9 @@ class Vehicle(Renderable):
                 raise ValueError(msg)
 
         full_n_steps = self._n_steps_from_duration_dt(duration, dt)
-        active_duration = self._duration if self._duration is not None else duration
+        active_duration = (
+            duration if self._duration is None else min(self._duration, duration)
+        )
         n_steps = self._n_steps_from_duration_dt(active_duration, dt)
 
         if n_steps > 0:

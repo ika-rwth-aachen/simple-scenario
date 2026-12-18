@@ -313,7 +313,7 @@ class CommonroadInterface:
         So its position is used to find it on the ref line.
         """
         length = 0.1
-        width = max(self._road.offset_lines.keys())
+        width = self._road.width
         target = np.array(
             [self._ego_configuration.target_x, self._ego_configuration.target_y]
         )

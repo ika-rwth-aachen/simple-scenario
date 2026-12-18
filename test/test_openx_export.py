@@ -118,6 +118,55 @@ class TestOpenxExport:
 
         scenario.save(result_dir, mode="openx")
 
+    @pytest.mark.parametrize(
+        "further_segments", [[], [ClothoidSegment(3), ArcSegment(200, 300)]]
+    )
+    def test_odr_road_has_the_position_of_the_road(self, tmp_path, further_segments):
+        segments = [StraightSegment(100, heading=0.7), *further_segments]
+        road = SyntheticRoad(3, 3.75, segments, x0=200, y0=-50)
+        xodr_file = road.save_opendrive_map(tmp_path, "road")
+
+        geometries = etree.parse(str(xodr_file)).findall(".//planView/geometry")
+        assert len(geometries) == len(segments)
+
+        for geometry, segment in zip(geometries, road.segments, strict=True):
+            start = [float(geometry.get(name)) for name in ("x", "y", "hdg")]
+            expected = [*segment.ref_line[0], segment.ref_line_heading[0]]
+            assert start == pytest.approx(expected, abs=0.02)
+
+    def test_map_reference_is_saved(self, tmp_path):
+        config = Scenario.from_x(self.DATA_DIR / "a_example.json").config
+        scenario = Scenario.from_config(
+            {**config, "reference_to_map": Path("maps/town.xodr")}
+        )
+        scenario.save(tmp_path, "openx")
+        scenario.save(tmp_path, "config")
+
+        assert self._get_road_file(tmp_path / "a_example.xosc") == "maps/town.xodr"
+        loaded = Scenario.from_x(tmp_path / "a_example.json")
+        assert loaded.config["reference_to_map"] == "maps/town.xodr"
+
+    @pytest.mark.parametrize("reference_to_map", [None, "Town10HD"])
+    def test_save_without_opendrive(self, tmp_path, reference_to_map):
+        """OpenSCENARIO always needs a road, so OpenDRIVE is only left out with a reference."""
+        config = Scenario.from_x(self.DATA_DIR / "a_example.json").config
+        scenario = Scenario.from_config(
+            {**config, "reference_to_map": reference_to_map}
+        )
+        scenario.save([tmp_path, None], "openx")
+
+        road_file = self._get_road_file(tmp_path / "a_example.xosc")
+        if reference_to_map is None:
+            assert Path(road_file) == tmp_path / "a_example.xodr"
+            assert Path(road_file).exists()
+        else:
+            assert road_file == reference_to_map
+            assert list(tmp_path.iterdir()) == [tmp_path / "a_example.xosc"]
+
+    @staticmethod
+    def _get_road_file(xosc_file: Path) -> str:
+        return etree.parse(str(xosc_file)).find("RoadNetwork/LogicFile").get("filepath")
+
 
 if __name__ == "__main__":
     tester = TestOpenxExport()

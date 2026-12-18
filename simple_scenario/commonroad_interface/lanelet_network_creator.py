@@ -28,18 +28,8 @@ class LaneletNetworkCreator:
         Generate CR-LaneletNetwork from Road object
         """
 
-        n_lanes = road.n_lanes
-        all_lines = road.offset_lines
-        all_lines[0.0] = road.ref_line
-
-        offsets = sorted(all_lines.keys(), reverse=True)
-
-        lanelet_list = []
-
-        # CAUTION: Do not use lanelet ID 0. This will break the adj_left, adj_right relations when writing to xml file
-        # see class LaneletXMLNode code in CRFileWriter
-        lanelet_min_id = 1000
-        lanelet_ids = range(lanelet_min_id, n_lanes + lanelet_min_id)
+        lanes = road.lanes
+        lanelet_ids = [lane.lanelet_id for lane in lanes]
 
         # (Virtual) speed limit sign, valid for all lanelets
         speed_limit_traffic_sign = TrafficSign(
@@ -49,57 +39,33 @@ class LaneletNetworkCreator:
                     TrafficSignIDZamunda["MAX_SPEED"], [str(road.speed_limit)]
                 )
             ],
-            {lanelet_min_id},
+            {lanelet_ids[0]},
             position=np.array([0, 0]),
             virtual=True,
         )
 
-        for i_lanelet, lanelet_id in enumerate(lanelet_ids):
-            # Neighbours
-            if (lanelet_id - 1) in lanelet_ids:
-                adj_right = lanelet_id - 1
-                adj_right_direction = True
-                right_marking = LineMarking.DASHED
-            else:
-                adj_right = None
-                adj_right_direction = False
-                right_marking = LineMarking.SOLID
+        def get_marking(neighbor_lanelet_id: int | None) -> LineMarking:
+            return (
+                LineMarking.SOLID if neighbor_lanelet_id is None else LineMarking.DASHED
+            )
 
-            if (lanelet_id + 1) in lanelet_ids:
-                adj_left = lanelet_id + 1
-                adj_left_direction = True
-                left_marking = LineMarking.DASHED
-            else:
-                adj_left = None
-                adj_left_direction = False
-                left_marking = LineMarking.SOLID
-
-            # Select lines
-            left_line_offset = offsets[2 + 2 * i_lanelet]
-            center_line_offset = offsets[1 + 2 * i_lanelet]
-            right_line_offset = offsets[2 * i_lanelet]
-
-            left_vertices = all_lines[left_line_offset]
-            center_vertices = all_lines[center_line_offset]
-            right_vertices = all_lines[right_line_offset]
-
-            # Create lanelet object
-            lanelet = Lanelet(
-                left_vertices,
-                center_vertices,
-                right_vertices,
-                lanelet_id,
-                adjacent_left=adj_left,
-                adjacent_left_same_direction=adj_left_direction,
-                adjacent_right=adj_right,
-                adjacent_right_same_direction=adj_right_direction,
-                line_marking_left_vertices=left_marking,
-                line_marking_right_vertices=right_marking,
+        lanelet_list = [
+            Lanelet(
+                lane.left_line,
+                lane.center_line,
+                lane.right_line,
+                lane.lanelet_id,
+                adjacent_left=lane.left_lanelet_id,
+                adjacent_left_same_direction=lane.left_lanelet_id is not None,
+                adjacent_right=lane.right_lanelet_id,
+                adjacent_right_same_direction=lane.right_lanelet_id is not None,
+                line_marking_left_vertices=get_marking(lane.left_lanelet_id),
+                line_marking_right_vertices=get_marking(lane.right_lanelet_id),
                 lanelet_type={LaneletType.HIGHWAY},
                 traffic_signs={speed_limit_traffic_sign.traffic_sign_id},
             )
-
-            lanelet_list.append(lanelet)
+            for lane in lanes
+        ]
 
         # cleanup_ids would remove the references to the traffic sign, because it is added afterwards
         lanelet_network = LaneletNetwork.create_from_lanelet_list(

@@ -19,6 +19,7 @@ from lanelet2.geometry import findNearest
 if TYPE_CHECKING:
     import matplotlib.pyplot as plt
     from pathlib import Path
+    from lanelet2.projection import UtmProjector
 
 from ..rendering import Renderable
 
@@ -97,6 +98,13 @@ class Road(Renderable):
         Save the opendrive map to the specified directory.
         """
         ...
+
+    @property
+    def llt_utm_projector(self) -> UtmProjector | None:
+        """
+        Projector between lat, lon and x, y. None, if the road has no geographic position.
+        """
+        return None
 
     @staticmethod
     def linestring2array(linestring: LineString3d) -> np.array:

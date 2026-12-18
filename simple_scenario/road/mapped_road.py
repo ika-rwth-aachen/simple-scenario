@@ -82,9 +82,12 @@ class MappedRoad(Road):
 
     @property
     def config(self) -> dict:
+        # Relative paths in a config file refer to its folder, so use absolute ones
         return {
-            "opendrive_map_file": str(self._opendrive_map_file),
-            "lanelet2_map_file": str(self._lanelet2_map_file),
+            "from": {
+                "opendrive_map_file": str(self._opendrive_map_file.resolve()),
+                "lanelet2_map_file": str(self._lanelet2_map_file.resolve()),
+            }
         }
 
     @property

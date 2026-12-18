@@ -81,6 +81,9 @@ class Scenario(Renderable):
             msg = f"There are multiple vehicles with the same id. (Unique IDs: {set(vehicle_ids)}, all IDs: {vehicle_ids})"
             raise ValueError(msg)
 
+        if isinstance(reference_to_map, Path):
+            reference_to_map = str(reference_to_map)
+
         # Save parameter values in config
         self._config = {
             "scenario_id": scenario_id,
@@ -181,6 +184,10 @@ class Scenario(Renderable):
 
             elif scenario_or_config_or_file.suffix == ".xml":
                 scenario = cls.from_cr_xml(scenario_or_config_or_file)
+
+            else:
+                msg = f"Unknown file type: {scenario_or_config_or_file.suffix}. Need .json or .xml."
+                raise ValueError(msg)
 
         else:
             msg = "Invalid value for 'scenario_or_config_or_file'."
@@ -808,6 +815,12 @@ class Scenario(Renderable):
         odr_dir = result_dir[0] if len(result_dir) == 1 else result_dir[1]
 
         # OpenDRIVE
+        if odr_dir is None and scr_dir is not None and not self._reference_to_map:
+            logger.warning(
+                "OpenSCENARIO needs a road, so OpenDRIVE is exported to the same folder. "
+                "Set reference_to_map to use another map."
+            )
+            odr_dir = scr_dir
         if odr_dir is not None:
             odr_path = self._road.save_opendrive_map(odr_dir, self._scenario_id)
 

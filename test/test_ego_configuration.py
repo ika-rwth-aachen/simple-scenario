@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from simple_scenario import EgoConfiguration
 from simple_scenario.rendering import create_scenario_plot_ax
@@ -74,6 +75,27 @@ class TestEgoConfiguration:
         ) as ax:
             road.render(ax)
             ego_configuration.render(ax)
+
+    @pytest.mark.parametrize("missing", ["start_s", "start_t", "target_s", "target_t"])
+    def test_incomplete_position(self, missing):
+        position = {"start_s": 50, "start_t": 0, "target_s": 150, "target_t": 0}
+        del position[missing]
+        ego_configuration = EgoConfiguration(start_lanelet_id=1000, **position)
+
+        with pytest.raises(ValueError, match=f"{missing} is missing"):
+            ego_configuration.compile(SyntheticRoad(3, 3.75, [StraightSegment(200)]))
+
+    def test_given_values_replace_those_of_the_vehicle_type(self):
+        default = EgoConfiguration(vehicle_type_name="van")
+        ego_configuration = EgoConfiguration(
+            vehicle_type_name="van", length=6, a_lon_min=-5
+        )
+
+        assert ego_configuration.length == 6
+        assert ego_configuration.a_lon_min == -5
+        assert ego_configuration.width == default.width
+        assert ego_configuration.v_lon_max == default.v_lon_max
+        assert ego_configuration.a_lon_max == default.a_lon_max
 
 
 if __name__ == "__main__":

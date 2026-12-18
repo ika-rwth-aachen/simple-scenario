@@ -5,6 +5,7 @@ from pathlib import Path
 from simple_scenario import (
     Scenario,
 )
+from simple_scenario.road import MappedRoad
 
 
 class TestScenarioOnMappedRoad:
@@ -36,6 +37,19 @@ class TestScenarioOnMappedRoad:
         scenario = Scenario.from_x(scenario_config)
 
         self._stress_test(scenario, result_dir)
+
+    def test_config_round_trip(self, tmp_path, monkeypatch):
+        # Relative paths in config files refer to the folder of the file
+        monkeypatch.chdir(self.DATA_DIR)
+        road = MappedRoad("synthetic-curve.xodr", "synthetic-curve.osm")
+        config = Scenario.from_x("lane_change.json").config
+        config["road"] = road.config
+
+        Scenario.from_config(config).save(tmp_path)
+        loaded = Scenario.from_x(tmp_path / f"{config['scenario_id']}.json")
+
+        assert isinstance(loaded.road, MappedRoad)
+        assert loaded.config == config
 
 
 if __name__ == "__main__":

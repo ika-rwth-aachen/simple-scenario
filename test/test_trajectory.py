@@ -1,5 +1,4 @@
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -346,8 +345,13 @@ class TestInvalidTrajectory:
                 Lanelet(2, left, middle, attributes),
             ]
         )
+        road_class = type(
+            "RoadWithOtherMap", (SyntheticRoad,), {"lanelet_map": lanelet_map}
+        )
+        road = road_class(1, LANE_WIDTH, [StraightSegment(100)])
+
         arguments = {
-            "road": SimpleNamespace(lanelet_map=lanelet_map),
+            "road": road,
             "start_lanelet_id": 1,
             "start_s": 10,
             "v0": 20.0,

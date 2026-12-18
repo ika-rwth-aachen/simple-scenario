@@ -4,6 +4,8 @@ import lanelet2
 import numpy as np
 
 from abc import abstractmethod
+from dataclasses import replace
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 from lanelet2.core import (
@@ -20,6 +22,8 @@ if TYPE_CHECKING:
     import matplotlib.pyplot as plt
     from pathlib import Path
     from lanelet2.projection import UtmProjector
+    from lanelet2.routing import RoutingGraph
+    from ..position import Position
 
 from ..rendering import Renderable
 
@@ -292,44 +296,50 @@ class Road(Renderable):
 
         ax.set_aspect("equal")
 
-    def resolve_position(
-        self, position: dict[str, float | int | None]
-    ) -> lanelet2.core.Lanelet:
-        if position["lat"] is not None and position["lon"] is not None:
+    @cached_property
+    def routing_graph(self) -> RoutingGraph:
+        """
+        Possible routes of a vehicle on this road.
+        """
+        traffic_rules = lanelet2.traffic_rules.create(
+            lanelet2.traffic_rules.Locations.Germany,
+            lanelet2.traffic_rules.Participants.Vehicle,
+        )
+        return lanelet2.routing.RoutingGraph(self.lanelet_map, traffic_rules)
+
+    def resolve_position(self, position: Position, name: str = "start") -> Position:
+        """
+        Return the position with the values that follow from the given ones.
+
+        name: Name of the position for error messages
+        """
+        lanelet_id, s, t = position.lanelet_id, position.s, position.t
+        x, y = position.x, position.y
+
+        if position.lat is not None and position.lon is not None:
             if self.llt_utm_projector is None:
-                msg = "Start lat/lon requires a lanelet2 projector."
+                msg = f"The {name} position has lat/lon, which requires a lanelet2 projector."
                 raise ValueError(msg)
-            z = position.get("z")
-            gps = GPSPoint(position["lat"], position["lon"], 0.0 if z is None else z)
-            utm = self.llt_utm_projector.forward(gps)
-            position["x"], position["y"] = utm.x, utm.y
-
-        if position["x"] is not None and position["y"] is not None:
-            position["lanelet_id"] = self.find_lanelet_id_by_position(
-                position["x"], position["y"]
+            z = 0.0 if position.z is None else position.z
+            utm = self.llt_utm_projector.forward(
+                GPSPoint(position.lat, position.lon, z)
             )
-            if position["lanelet_id"] is None:
-                msg = "Start position is not located in any lanelet."
+            x, y = utm.x, utm.y
+
+        if x is not None and y is not None:
+            lanelet_id = self.find_lanelet_id_by_position(x, y)
+            if lanelet_id is None:
+                msg = f"The {name} position is not located in any lanelet (x: {x:.2f}, y: {y:.2f})."
                 raise ValueError(msg)
-            lanelet = self.lanelet_map.laneletLayer[position["lanelet_id"]]
-            position["s"], position["t"] = self.from_cart_to_frenet(
-                lanelet.centerline, position["x"], position["y"]
-            )
+            lanelet = self.lanelet_map.laneletLayer[lanelet_id]
+            s, t = self.from_cart_to_frenet(lanelet.centerline, x, y)
 
-        if (
-            position["lanelet_id"] is not None
-            and position["s"] is not None
-            and position["t"] is not None
-            and (position["x"] is None or position["y"] is None)
-        ):
-            lanelet = self.lanelet_map.laneletLayer[position["lanelet_id"]]
-            position["x"], position["y"] = self.from_frenet_to_cart(
-                lanelet.centerline, position["s"], position["t"]
-            )
-
-        # Check if lanelet is valid
-        if position["lanelet_id"] is None:
-            msg = "lanelet ID could not be determined."
+        elif lanelet_id is None:
+            msg = f"The {name} position has no lanelet ID."
             raise ValueError(msg)
 
-        return self.lanelet_map.laneletLayer[position["lanelet_id"]]
+        elif s is not None and t is not None:
+            lanelet = self.lanelet_map.laneletLayer[lanelet_id]
+            x, y = self.from_frenet_to_cart(lanelet.centerline, s, t)
+
+        return replace(position, lanelet_id=lanelet_id, s=s, t=t, x=x, y=y)

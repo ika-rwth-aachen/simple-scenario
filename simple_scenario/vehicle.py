@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import numpy as np
 
+from copy import deepcopy
 from matplotlib.patches import Rectangle
 from typing import TYPE_CHECKING
 from vehiclemodels.parameters_vehicle1 import parameters_vehicle1
 from vehiclemodels.parameters_vehicle2 import parameters_vehicle2
 from vehiclemodels.parameters_vehicle3 import parameters_vehicle3
 
+from .position import Position, StartAndTarget
 from .rendering import Renderable
-from .trajectory import LaneChange, Motion, Trajectory, compute_trajectory
+from .trajectory import LaneChange, Motion, Trajectory, compute_trajectory, count_steps
 
 if TYPE_CHECKING:
     import matplotlib.pyplot as plt
@@ -18,7 +20,7 @@ if TYPE_CHECKING:
     from .road.road import Road
 
 
-class Vehicle(Renderable):
+class Vehicle(StartAndTarget, Renderable):
     VEHICLE_TYPE_PARAMETERS = {
         "small": parameters_vehicle1,  # VehicleType.FORD_ESCORT,
         "medium": parameters_vehicle2,  # VehicleType.BMW_320i,
@@ -161,28 +163,8 @@ class Vehicle(Renderable):
             "duration": duration,
         }
 
-        self._start_position = {
-            "lanelet_id": start_lanelet_id,
-            "s": start_s,
-            "t": start_t,
-            "x": start_x,
-            "y": start_y,
-            "lat": start_lat,
-            "lon": start_lon,
-            "z": z,
-        }
-
-        self._target_position = {
-            "lanelet_id": target_lanelet_id
-            if target_lanelet_id is not None
-            else start_lanelet_id,
-            "s": target_s,
-            "t": target_t,
-            "x": target_x,
-            "y": target_y,
-            "lat": target_lat,
-            "lon": target_lon,
-        }
+        self._start_position = Position.get_start(self._config)
+        self._target_position = Position.get_target(self._config)
 
         self._vehicle_id = vehicle_id
         self._v0 = v0
@@ -283,6 +265,14 @@ class Vehicle(Renderable):
 
         return vehicle
 
+    def copy(self) -> Vehicle:
+        """
+        Create a copy. It has to be compiled again, unless the vehicle is initialized from data.
+        """
+        if self._initialized_from_data:
+            return deepcopy(self)
+        return Vehicle(**self._config)
+
     @property
     def config(self) -> dict:
         return self._config
@@ -300,110 +290,10 @@ class Vehicle(Renderable):
             raise ValueError(msg)
         return self._vehicle_parameters
 
-    @property
-    def start_lanelet_id(self) -> int:
+    def _check_position_is_available(self, name: str) -> None:
         if self._initialized_from_data:
-            msg = "Not possible to access start_lanelet_id when initialized from data."
+            msg = f"Not possible to access {name} when initialized from data."
             raise Exception(msg)
-        return self._start_position["lanelet_id"]
-
-    @property
-    def start_s(self) -> float:
-        if self._initialized_from_data:
-            msg = "Not possible to access start_s when initialized from data."
-            raise Exception(msg)
-        return self._start_position["s"]
-
-    @property
-    def start_t(self) -> float:
-        if self._initialized_from_data:
-            msg = "Not possible to access start_t when initialized from data."
-            raise Exception(msg)
-        return self._start_position["t"]
-
-    @property
-    def start_x(self) -> float:
-        if self._initialized_from_data:
-            msg = "Not possible to access start_x when initialized from data."
-            raise Exception(msg)
-        return self._start_position["x"]
-
-    @property
-    def start_y(self) -> float:
-        if self._initialized_from_data:
-            msg = "Not possible to access start_y when initialized from data."
-            raise Exception(msg)
-        return self._start_position["y"]
-
-    @property
-    def start_lat(self) -> float:
-        if self._initialized_from_data:
-            msg = "Not possible to access start_lat when initialized from data."
-            raise Exception(msg)
-        return self._start_position["lat"]
-
-    @property
-    def start_lon(self) -> float:
-        if self._initialized_from_data:
-            msg = "Not possible to access start_lon when initialized from data."
-            raise Exception(msg)
-        return self._start_position["lon"]
-
-    @property
-    def z(self) -> float:
-        if self._initialized_from_data:
-            msg = "Not possible to access z when initialized from data."
-            raise Exception(msg)
-        return self._start_position["z"]
-
-    @property
-    def target_lanelet_id(self) -> int:
-        if self._initialized_from_data:
-            msg = "Not possible to access target_lanelet_id when initialized from data."
-            raise Exception(msg)
-        return self._target_position["lanelet_id"]
-
-    @property
-    def target_s(self) -> float:
-        if self._initialized_from_data:
-            msg = "Not possible to access target_s when initialized from data."
-            raise Exception(msg)
-        return self._target_position["s"]
-
-    @property
-    def target_t(self) -> float:
-        if self._initialized_from_data:
-            msg = "Not possible to access target_t when initialized from data."
-            raise Exception(msg)
-        return self._target_position["t"]
-
-    @property
-    def target_x(self) -> float:
-        if self._initialized_from_data:
-            msg = "Not possible to access target_x when initialized from data."
-            raise Exception(msg)
-        return self._target_position["x"]
-
-    @property
-    def target_y(self) -> float:
-        if self._initialized_from_data:
-            msg = "Not possible to access target_y when initialized from data."
-            raise Exception(msg)
-        return self._target_position["y"]
-
-    @property
-    def target_lat(self) -> float:
-        if self._initialized_from_data:
-            msg = "Not possible to access target_lat when initialized from data."
-            raise Exception(msg)
-        return self._target_position["lat"]
-
-    @property
-    def target_lon(self) -> float:
-        if self._initialized_from_data:
-            msg = "Not possible to access target_lon when initialized from data."
-            raise Exception(msg)
-        return self._target_position["lon"]
 
     @property
     def v0(self) -> float:
@@ -500,32 +390,33 @@ class Vehicle(Renderable):
         Create absolute cartesian coordinates etc
         """
 
-        road.resolve_position(self._start_position)
-        road.resolve_position(self._target_position)
+        # Always start from the given values, the vehicle may have been compiled for another road
+        start = road.resolve_position(Position.get_start(self._config), "start")
+        target = road.resolve_position(Position.get_target(self._config), "target")
 
         for name, value in (
-            ("start_s", self._start_position["s"]),
-            ("start_t", self._start_position["t"]),
+            ("start_s", start.s),
+            ("start_t", start.t),
             ("v0", self._v0),
         ):
             if value is None:
                 msg = f"Vehicle {self._vehicle_id}: {name} is missing, so the trajectory cannot be computed."
                 raise ValueError(msg)
 
-        full_n_steps = self._n_steps_from_duration_dt(duration, dt)
+        full_n_steps = count_steps(duration, dt)
         active_duration = (
             duration if self._duration is None else min(self._duration, duration)
         )
-        n_steps = self._n_steps_from_duration_dt(active_duration, dt)
+        n_steps = count_steps(active_duration, dt)
 
         if n_steps > 0:
             try:
                 trajectory = compute_trajectory(
                     road,
-                    start_lanelet_id=self._start_position["lanelet_id"],
-                    start_s=self._start_position["s"],
-                    start_t=self._start_position["t"],
-                    target_lanelet_id=self._target_position["lanelet_id"],
+                    start_lanelet_id=start.lanelet_id,
+                    start_s=start.s,
+                    start_t=start.t,
+                    target_lanelet_id=target.lanelet_id,
                     motion=self._motion,
                     lane_change=self._lane_change,
                     n_steps=n_steps,
@@ -546,6 +437,8 @@ class Vehicle(Renderable):
         self._v = np.pad(trajectory.v, padding, constant_values=np.nan)
         self._a = np.pad(trajectory.a, padding, constant_values=np.nan)
 
+        self._start_position = start
+        self._target_position = target
         self._compiled = True
 
     def get_boundary_rect(self) -> tuple[float, float, float, float]:
@@ -558,11 +451,6 @@ class Vehicle(Renderable):
             np.nanmax(self._x[valid_mask]),
             np.nanmax(self._y[valid_mask]),
         )
-
-    @staticmethod
-    def _n_steps_from_duration_dt(duration: float, dt: float) -> int:
-        n_steps = int(np.floor(duration / dt))
-        return n_steps
 
     def _plot_in_ax(
         self,

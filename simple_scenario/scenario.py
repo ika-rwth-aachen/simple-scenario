@@ -42,6 +42,7 @@ from .road import (
     ArcSegment,
     MappedRoad,
 )
+from .trajectory import count_steps
 from .vehicle import Vehicle
 
 
@@ -110,10 +111,12 @@ class Scenario(Renderable):
         # CR interface
         self._cr_interface = None
 
-        self._compiled = False
         self._compile()
 
-        self._initialized_from_data = from_data
+        # The config cannot contain data
+        self._initialized_from_data = from_data or any(
+            vehicle.initialized_from_data for vehicle in self._vehicles
+        )
 
         # Results of is_feasible() for each combination of checks
         self._is_feasible = {}
@@ -138,20 +141,19 @@ class Scenario(Renderable):
 
         except FromDataConfigError:
             # Scenario has been created from data, cannot use config
-            road_copy = self._road.copy()
-
-            vehicles = None
-            if including_vehicles:
-                vehicles = deepcopy(self._vehicles)
-
             scenario_copy = Scenario(
                 scenario_id=f"{self._scenario_id}_{copied_scenario_id_suffix}",
-                road=road_copy,
-                ego_configuration=deepcopy(self._ego_configuration),
-                vehicles=vehicles,
+                road=self._road.copy(),
+                ego_configuration=self._ego_configuration.copy(),
+                vehicles=[vehicle.copy() for vehicle in self._vehicles]
+                if including_vehicles
+                else None,
                 duration=self._duration,
                 dt=self._dt,
                 from_data=True,
+                reference_to_map=self._reference_to_map,
+                carla_metrics=deepcopy(self._carla_metrics),
+                stop_on_ego_route_complete=self._stop_on_ego_route_complete,
             )
         return scenario_copy
 
@@ -322,20 +324,18 @@ class Scenario(Renderable):
         Create absolute cartesian trajectories
         """
 
-        # Compile ego confiuration
-        if not self._ego_configuration.compiled:
-            self._ego_configuration.compile(self._road)
+        # Always compile copies: the given objects may be used in other scenarios
+        # or changed by the caller afterwards. Vehicles from data are not compiled.
+        self._ego_configuration = self._ego_configuration.copy()
+        self._ego_configuration.compile(self._road)
 
-        # Compile vehicles
+        self._vehicles = [
+            vehicle if vehicle.initialized_from_data else vehicle.copy()
+            for vehicle in self._vehicles
+        ]
         for vehicle in self._vehicles:
-            if not vehicle.compiled:
-                vehicle.compile(
-                    self._road,
-                    self._duration,
-                    self._dt,
-                )
-
-        self._compiled = True
+            if not vehicle.initialized_from_data:
+                vehicle.compile(self._road, self._duration, self._dt)
 
     @property
     def id(self) -> str:
@@ -380,7 +380,7 @@ class Scenario(Renderable):
         """
         Total number of steps in the scenario.
         """
-        return round(self._duration / self._dt)
+        return count_steps(self._duration, self._dt)
 
     @property
     def steps(self) -> np.ndarray:
@@ -531,8 +531,7 @@ class Scenario(Renderable):
             )
 
             # Collision objects
-            timesteps = int(self._duration / self._dt)
-            for timestep in range(timesteps):
+            for timestep in self.steps:
                 # Create collision objects
                 collision_objs = []
                 for do in cr_scenario.dynamic_obstacles:

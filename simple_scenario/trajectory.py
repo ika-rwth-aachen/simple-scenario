@@ -141,6 +141,15 @@ class LanePath:
         return np.arctan2(y1 - y0, x1 - x0)
 
 
+def count_steps(duration: float, dt: float) -> int:
+    """
+    Return the number of complete time steps within the duration.
+    """
+    # The quotient may be slightly below a whole number, e.g. 4.3 / 0.1 = 42.99999999999999
+    tolerance = 1e-6
+    return int(np.floor(duration / dt + tolerance))
+
+
 def compute_trajectory(
     road: Road,
     *,
@@ -173,7 +182,7 @@ def compute_trajectory(
 
     start_lanelet = road.lanelet_map.laneletLayer[start_lanelet_id]
     target_lanelet = road.lanelet_map.laneletLayer[target_lanelet_id]
-    routing_graph = _create_routing_graph(road)
+    routing_graph = road.routing_graph
     route = routing_graph.getRoute(start_lanelet, target_lanelet)
     if route is None:
         msg = f"No valid route found. {route_info}"
@@ -192,7 +201,7 @@ def compute_trajectory(
         # The route may contain the lane change at any position. The one of the vehicle is given by lane_change.
         lane_path = LanePath(route.remainingLane(start_lanelet))
 
-        lc_start_step = int(lane_change.delay / dt)
+        lc_start_step = count_steps(lane_change.delay, dt)
         if lc_start_step >= n_steps:
             msg = f"The lane change starts after {lane_change.delay}s, which is after the end of the trajectory ({n_steps * dt:g}s)."
             raise ValueError(msg)
@@ -257,7 +266,7 @@ def _compute_motion(
     Return acceleration, speed and driven distance (negative in inverse driving direction) at each time step.
     """
     acceleration_vector = motion.a0 * np.ones((n_steps,))
-    delay_steps = int(motion.a_delay / dt)
+    delay_steps = count_steps(motion.a_delay, dt)
     acceleration_vector[:delay_steps] = 0.0
 
     speed_vector = motion.v0 * np.ones((n_steps,))
@@ -269,14 +278,6 @@ def _compute_motion(
     distance_vector[1:] = np.cumsum(driving_direction * speed_vector * dt)[:-1]
 
     return acceleration_vector, speed_vector, distance_vector
-
-
-def _create_routing_graph(road: Road) -> RoutingGraph:
-    traffic_rules = lanelet2.traffic_rules.create(
-        lanelet2.traffic_rules.Locations.Germany,
-        lanelet2.traffic_rules.Participants.Vehicle,
-    )
-    return lanelet2.routing.RoutingGraph(road.lanelet_map, traffic_rules)
 
 
 def _create_lane_path_towards_target(route: Route, lanelet: Lanelet) -> LanePath:

@@ -159,8 +159,8 @@ class _OpenScenarioCreator:
 
         ego_start_x, ego_start_y, ego_start_heading = (
             self._scenario.road.from_llt_local_to_opendrive_local(
-                self._ego.start_x,
-                self._ego.start_y,
+                self._ego.start.x,
+                self._ego.start.y,
                 self._ego.start_heading,
             )
         )
@@ -169,7 +169,7 @@ class _OpenScenarioCreator:
                 ego_start_x,
                 ego_start_y,
                 h=ego_start_heading,
-                z=self._ego.z,
+                z=self._ego.start.z,
             )
         )
         init.add_init_action("ego_vehicle", ego_start_position_action)
@@ -217,7 +217,7 @@ class _OpenScenarioCreator:
                     xodr_local_x,
                     xodr_local_y,
                     h=xodr_local_heading,
-                    z=vehicle.z,
+                    z=vehicle.start.z,
                 )
             )
             init.add_init_action(f"other_{vehicle.id}", vehicle_initial_position_action)
@@ -321,15 +321,15 @@ class _OpenScenarioCreator:
 
         ego_start_x, ego_start_y, ego_start_heading = (
             self._scenario.road.from_llt_local_to_opendrive_local(
-                self._ego.start_x,
-                self._ego.start_y,
+                self._ego.start.x,
+                self._ego.start.y,
                 self._ego.start_heading,
             )
         )
         ego_target_x, ego_target_y = (
             self._scenario.road.from_llt_local_to_opendrive_local(
-                self._ego.target_x,
-                self._ego.target_y,
+                self._ego.target.x,
+                self._ego.target.y,
             )
         )
 
@@ -337,14 +337,14 @@ class _OpenScenarioCreator:
             ego_start_x,
             ego_start_y,
             h=ego_start_heading,
-            z=self._ego.z,
+            z=self._ego.start.z,
         )
         ego_route.add_waypoint(vehicle_position, "shortest")
 
         vehicle_position = self._create_world_position(
             ego_target_x,
             ego_target_y,
-            z=self._ego.z,
+            z=self._ego.start.z,
         )
         ego_route.add_waypoint(vehicle_position, "shortest")
 
@@ -385,7 +385,7 @@ class _OpenScenarioCreator:
                 xodr_local_x,
                 xodr_local_y,
                 h=xodr_local_heading,
-                z=vehicle.z,
+                z=vehicle.start.z,
             )
             vehicle_positions.append(vehicle_position)
 

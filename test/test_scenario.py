@@ -150,11 +150,11 @@ class TestScenario:
         # A vehicle in front of the ego vehicle
         vehicle0_thw0 = 3
         vehicle0_start_s = (
-            ego_configuration.start_s + ego_configuration.v0 * vehicle0_thw0
+            ego_configuration.start.s + ego_configuration.v0 * vehicle0_thw0
         )
         vehicle0 = Vehicle(
             0,
-            start_lanelet_id=ego_configuration.start_lanelet_id,
+            start_lanelet_id=ego_configuration.start.lanelet_id,
             start_s=vehicle0_start_s,
             start_t=0,
             v0=ego_configuration.v0,
@@ -162,10 +162,10 @@ class TestScenario:
 
         # A vehicle in front of vehicle 0
         vehicle1_thw0 = 3
-        vehicle1_start_s = vehicle0.start_s + vehicle0.v0 * vehicle1_thw0
+        vehicle1_start_s = vehicle0.start.s + vehicle0.v0 * vehicle1_thw0
         vehicle1 = Vehicle(
             1,
-            start_lanelet_id=ego_configuration.start_lanelet_id,
+            start_lanelet_id=ego_configuration.start.lanelet_id,
             start_s=vehicle1_start_s,
             start_t=0,
             v0=vehicle0.v0,
@@ -175,7 +175,7 @@ class TestScenario:
         vehicle2 = Vehicle(
             2,
             start_lanelet_id=1001,
-            start_s=ego_configuration.start_s,
+            start_s=ego_configuration.start.s,
             start_t=0,
             v0=ego_configuration.v0,
         )
@@ -238,11 +238,11 @@ class TestScenario:
         # A vehicle in front of the ego vehicle
         vehicle0_thw0 = 3
         vehicle0_start_s = (
-            ego_configuration.start_s + ego_configuration.v0 * vehicle0_thw0
+            ego_configuration.start.s + ego_configuration.v0 * vehicle0_thw0
         )
         vehicle0 = Vehicle(
             0,
-            start_lanelet_id=ego_configuration.start_lanelet_id,
+            start_lanelet_id=ego_configuration.start.lanelet_id,
             start_s=vehicle0_start_s,
             start_t=0,
             v0=ego_configuration.v0,
@@ -250,10 +250,10 @@ class TestScenario:
 
         # A vehicle in front of vehicle 0
         vehicle1_thw0 = 3
-        vehicle1_start_s = vehicle0.start_s + vehicle0.v0 * vehicle1_thw0
+        vehicle1_start_s = vehicle0.start.s + vehicle0.v0 * vehicle1_thw0
         vehicle1 = Vehicle(
             1,
-            start_lanelet_id=ego_configuration.start_lanelet_id,
+            start_lanelet_id=ego_configuration.start.lanelet_id,
             start_s=vehicle1_start_s,
             start_t=0,
             v0=vehicle0.v0,
@@ -263,7 +263,7 @@ class TestScenario:
         vehicle2 = Vehicle(
             2,
             start_lanelet_id=1001,
-            start_s=ego_configuration.start_s,
+            start_s=ego_configuration.start.s,
             start_t=0,
             v0=ego_configuration.v0,
         )
@@ -375,8 +375,8 @@ class TestScenario:
         )
         scenario.save(result_dir, mode="openx")
 
-        assert np.isclose(scenario.ego_configuration.z, 1.25)
-        assert np.isclose(scenario.vehicles[0].z, 2.5)
+        assert np.isclose(scenario.ego_configuration.start.z, 1.25)
+        assert np.isclose(scenario.vehicles[0].start.z, 2.5)
 
         xosc_path = result_dir / "test_openx_z.xosc"
         world_positions = self._get_world_positions(xosc_path)
@@ -556,11 +556,11 @@ class TestScenario:
         # A vehicle in front of the ego vehicle
         vehicle0_thw0 = 3
         vehicle0_start_s = (
-            ego_configuration.start_s + ego_configuration.v0 * vehicle0_thw0
+            ego_configuration.start.s + ego_configuration.v0 * vehicle0_thw0
         )
         vehicle0 = Vehicle(
             0,
-            start_lanelet_id=ego_configuration.start_lanelet_id,
+            start_lanelet_id=ego_configuration.start.lanelet_id,
             start_s=vehicle0_start_s,
             start_t=0,
             v0=ego_configuration.v0,
@@ -568,10 +568,10 @@ class TestScenario:
 
         # A vehicle in front of vehicle 0
         vehicle1_thw0 = 3
-        vehicle1_start_s = vehicle0.start_s + vehicle0.v0 * vehicle1_thw0
+        vehicle1_start_s = vehicle0.start.s + vehicle0.v0 * vehicle1_thw0
         vehicle1 = Vehicle(
             1,
-            start_lanelet_id=ego_configuration.start_lanelet_id,
+            start_lanelet_id=ego_configuration.start.lanelet_id,
             start_s=vehicle1_start_s,
             start_t=0,
             v0=vehicle0.v0,
@@ -581,7 +581,7 @@ class TestScenario:
         vehicle2 = Vehicle(
             2,
             start_lanelet_id=1001,
-            start_s=ego_configuration.start_s,
+            start_s=ego_configuration.start.s,
             start_t=0,
             v0=ego_configuration.v0,
         )
@@ -634,11 +634,11 @@ class TestReuse:
 
         assert first.vehicles[0].x.shape == (40,)
         assert first.vehicles[0].x[0] == pytest.approx(50)
-        assert first.ego_configuration.start_x == pytest.approx(0)
+        assert first.ego_configuration.start.x == pytest.approx(0)
 
         assert second.vehicles[0].x.shape == (60,)
         assert second.vehicles[0].x[0] == pytest.approx(1050)
-        assert second.ego_configuration.start_x == pytest.approx(1000)
+        assert second.ego_configuration.start.x == pytest.approx(1000)
 
     def test_given_parts_are_not_shared(self):
         """Changing the given objects afterwards must not change the scenario."""
@@ -655,7 +655,7 @@ class TestReuse:
 
         assert scenario.vehicles[0].x.shape == (40,)
         assert scenario.vehicles[0].x[0] == pytest.approx(50)
-        assert scenario.ego_configuration.start_x == pytest.approx(0)
+        assert scenario.ego_configuration.start.x == pytest.approx(0)
 
     def test_compile_again(self):
         """The positions of the first road must not be mistaken for the given ones."""
@@ -666,8 +666,8 @@ class TestReuse:
             vehicle.compile(road, 4, 0.1)
             ego_configuration.compile(road)
             assert vehicle.x[0] == pytest.approx(x0 + 50)
-            assert vehicle.start_x == pytest.approx(x0 + 50)
-            assert ego_configuration.start_x == pytest.approx(x0)
+            assert vehicle.start.x == pytest.approx(x0 + 50)
+            assert ego_configuration.start.x == pytest.approx(x0)
 
     def test_vehicle_from_data(self):
         """The config of a scenario cannot contain data, even if only one vehicle has some."""
@@ -703,10 +703,100 @@ class TestReuse:
         assert copy.id == "test_copy"
         assert copy.vehicles[0] is not vehicle
         assert copy.vehicles[0].x == pytest.approx(vehicle.x)
-        assert copy.ego_configuration.start_x == scenario.ego_configuration.start_x
+        assert copy.ego_configuration.start.x == scenario.ego_configuration.start.x
         for name, value in options.items():
             assert copy._config[name] == value  # noqa: SLF001
         assert scenario.copy(including_vehicles=False).vehicles == []
+
+
+class TestSavedConfig:
+    """The saved config keeps its format and has the given positions, not those that follow from them."""
+
+    DEMO_DIR = Path(__file__).parents[1] / "demo"
+    POSITION_KEYS = [
+        "start_lanelet_id",
+        "start_s",
+        "start_t",
+        "start_x",
+        "start_y",
+        "start_lat",
+        "start_lon",
+        "z",
+        "target_lanelet_id",
+        "target_s",
+        "target_t",
+        "target_x",
+        "target_y",
+        "target_lat",
+        "target_lon",
+    ]
+    EGO_CONFIGURATION_KEYS = [
+        *POSITION_KEYS,
+        "v0",
+        "vehicle_type_name",
+        "length",
+        "width",
+        "v_lon_max",
+        "a_lon_min",
+        "a_lon_max",
+        "controller",
+    ]
+    VEHICLE_KEYS = [
+        "vehicle_id",
+        *POSITION_KEYS,
+        "v0",
+        "a0",
+        "a_delay",
+        "a_profile",
+        "lc_direction",
+        "lc_delay",
+        "lc_duration",
+        "lc_type",
+        "lc_vy",
+        "inverse_driving_direction",
+        "vehicle_type_name",
+        "length",
+        "width",
+        "from_data",
+        "depends_on_ego",
+        "duration",
+    ]
+
+    @pytest.mark.parametrize(
+        "config_file",
+        sorted([*DEMO_DIR.glob("*.json"), *DEMO_DIR.glob("examples/*.json")]),
+        ids=lambda config_file: config_file.stem,
+    )
+    def test_round_trip(self, config_file, tmp_path):
+        given = json.loads(config_file.read_text())
+        scenario = Scenario.from_config_file(config_file)
+        scenario.save(tmp_path, "config")
+        saved_file = tmp_path / f"{scenario.id}.json"
+        saved = json.loads(saved_file.read_text())
+
+        parts = [
+            (
+                saved["ego_configuration"],
+                given["ego_configuration"],
+                self.EGO_CONFIGURATION_KEYS,
+            )
+        ]
+        parts += [
+            (saved_vehicle, given_vehicle, self.VEHICLE_KEYS)
+            for saved_vehicle, given_vehicle in zip(
+                saved["vehicles"], given["vehicles"], strict=True
+            )
+        ]
+        for saved_part, given_part, keys in parts:
+            assert list(saved_part) == keys
+            assert {key: saved_part[key] for key in given_part} == given_part
+            for key in self.POSITION_KEYS:
+                assert saved_part[key] == given_part.get(key)
+
+        again_dir = tmp_path / "again"
+        again_dir.mkdir()
+        Scenario.from_config(scenario.config).save(again_dir, "config")
+        assert (again_dir / saved_file.name).read_text() == saved_file.read_text()
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ import numpy as np
 from matplotlib.patches import Rectangle
 from typing import TYPE_CHECKING
 
-from .position import Position, StartAndTarget
+from .position import Position
 from .rendering import Renderable
 from .vehicle import Vehicle
 
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from .road.road import Road
 
 
-class EgoConfiguration(StartAndTarget, Renderable):
+class EgoConfiguration(Renderable):
     def __init__(
         self,
         start_lanelet_id: int | None = None,
@@ -52,7 +52,7 @@ class EgoConfiguration(StartAndTarget, Renderable):
         start_y: Start y coordinate, used instead of start_lanelet_id/start_s/start_t if provided
         start_lat: Start latitude coordinate, used instead of start_lanelet_id/start_s/start_t if provided
         start_lon: Start longitude coordinate, used instead of start_lanelet_id/start_s/start_t if provided
-        z: Constant altitude in meters for OpenSCENARIO world positions
+        z: Constant altitude in meters for OpenSCENARIO world positions, available as start.z
         target_lanelet_id: ID of the target lanelet, if None, start_lanelet_id is used
         target_s: Target longitudinal position in lanelet with target_lanelet_id
         target_t: Target lateral offset to the center line of the given lanelet in m
@@ -95,9 +95,6 @@ class EgoConfiguration(StartAndTarget, Renderable):
             "a_lon_max": a_lon_max,
             "controller": controller,
         }
-
-        self._start_position = Position.get_start(self._config)
-        self._target_position = Position.get_target(self._config)
 
         self._v0 = v0
         self._vehicle_type_name = vehicle_type_name
@@ -148,6 +145,8 @@ class EgoConfiguration(StartAndTarget, Renderable):
 
         # Compiled values
         self._compiled = False
+        self._start_position = None
+        self._target_position = None
         self._start_heading = None
         self._route_length = None
 
@@ -163,9 +162,6 @@ class EgoConfiguration(StartAndTarget, Renderable):
         Create a copy. It has to be compiled again.
         """
         return EgoConfiguration(**self._config)
-
-    def _check_position_is_available(self, name: str) -> None:  # noqa: ARG002
-        self._check_is_compiled()
 
     @property
     def v0(self) -> float:
@@ -217,6 +213,22 @@ class EgoConfiguration(StartAndTarget, Renderable):
         return self._a_lon_max
 
     @property
+    def start(self) -> Position:
+        """
+        Start position with the given values and those that follow from them (see Road.resolve_position).
+        """
+        self._check_is_compiled()
+        return self._start_position
+
+    @property
+    def target(self) -> Position:
+        """
+        Target position with the given values and those that follow from them (see Road.resolve_position).
+        """
+        self._check_is_compiled()
+        return self._target_position
+
+    @property
     def start_heading(self) -> float:
         """
         Start heading in radians.
@@ -244,10 +256,10 @@ class EgoConfiguration(StartAndTarget, Renderable):
         Find the boundary rect.
         Returns (xmin, ymin, xmax, ymax).
         """
-        xmin = min(self.start_x, self.target_x)
-        xmax = max(self.start_x, self.target_x)
-        ymin = min(self.start_y, self.target_y)
-        ymax = max(self.start_y, self.target_y)
+        xmin = min(self.start.x, self.target.x)
+        xmax = max(self.start.x, self.target.x)
+        ymin = min(self.start.y, self.target.y)
+        ymax = max(self.start.y, self.target.y)
         return (xmin, ymin, xmax, ymax)
 
     @property
@@ -319,7 +331,7 @@ class EgoConfiguration(StartAndTarget, Renderable):
     def _plot_in_ax(self, ax: plt.Axes, *args, **kwargs) -> None:  # noqa: ARG002
         # Ego starting state
         rect_patch = Rectangle(
-            (self.start_x - self.length / 2, self.start_y - self.width / 2),
+            (self.start.x - self.length / 2, self.start.y - self.width / 2),
             self.length,
             self.width,
             angle=np.rad2deg(self._start_heading),

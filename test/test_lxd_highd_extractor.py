@@ -147,7 +147,7 @@ class TestHighdVehicles:
         assert error is None
         assert scenario.duration == pytest.approx(12.5, abs=0.1)
         assert scenario.ego_configuration.v0 == 30
-        assert scenario.ego_configuration.start_x == pytest.approx(
+        assert scenario.ego_configuration.start.x == pytest.approx(
             get_x(30 * (first_frame - 1) / FRAME_RATE), abs=0.02
         )
 

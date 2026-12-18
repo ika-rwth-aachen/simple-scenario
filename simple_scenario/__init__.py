@@ -12,6 +12,7 @@ else:
 from ._check_extra_availability import CR_AVAILABLE, LXD_AVAILABLE
 from .ego_configuration import EgoConfiguration
 from .from_data_config_error import FromDataConfigError
+from .position import Position
 from .scenario import Scenario
 from .vehicle import Vehicle
 

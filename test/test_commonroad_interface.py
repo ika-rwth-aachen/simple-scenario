@@ -154,7 +154,7 @@ class TestWriteScenario:
         goal = scenario.get_cr_interface().planning_problem.goal.state_list[0].position
 
         # The goal region covers the whole road, so only compare the position along the road
-        offset = goal.center - np.array([ego.target_x, ego.target_y])
+        offset = goal.center - np.array([ego.target.x, ego.target.y])
         along_road = np.array([np.cos(goal.orientation), np.sin(goal.orientation)])
         assert offset @ along_road == pytest.approx(0, abs=0.02)
         assert np.linalg.norm(offset) < 3.75
@@ -226,14 +226,14 @@ class TestReadScenario:
         )
 
         ego, loaded_ego = scenario.ego_configuration, loaded.ego_configuration
-        assert loaded_ego.start_lanelet_id == ego.start_lanelet_id
+        assert loaded_ego.start.lanelet_id == ego.start.lanelet_id
         assert loaded_ego.v0 == pytest.approx(ego.v0)
-        assert loaded_ego.start_s == pytest.approx(ego.start_s, abs=0.02)
-        assert loaded_ego.start_t == pytest.approx(ego.start_t, abs=0.02)
+        assert loaded_ego.start.s == pytest.approx(ego.start.s, abs=0.02)
+        assert loaded_ego.start.t == pytest.approx(ego.start.t, abs=0.02)
         # CommonRoad does not know the target lane, so the lane of the ego is used
-        assert loaded_ego.target_lanelet_id == ego.start_lanelet_id
-        assert loaded_ego.target_s == pytest.approx(ego.target_s, abs=0.02)
-        assert loaded_ego.target_t == 0
+        assert loaded_ego.target.lanelet_id == ego.start.lanelet_id
+        assert loaded_ego.target.s == pytest.approx(ego.target.s, abs=0.02)
+        assert loaded_ego.target.t == 0
 
     def test_vehicles(self, tmp_path):
         vehicles = [

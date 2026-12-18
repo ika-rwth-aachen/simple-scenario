@@ -66,9 +66,9 @@ class TestEgoConfiguration:
 
         ego_configuration.compile(road)
 
-        assert ego_configuration.target_lanelet_id == target_lanelet_id
-        assert np.isclose(ego_configuration.target_s, target_s)
-        assert np.isclose(ego_configuration.target_t, target_t)
+        assert ego_configuration.target.lanelet_id == target_lanelet_id
+        assert np.isclose(ego_configuration.target.s, target_s)
+        assert np.isclose(ego_configuration.target.t, target_t)
         assert np.isclose(ego_configuration.route_length, target_s - 50)
 
         with create_scenario_plot_ax(
@@ -97,6 +97,22 @@ class TestEgoConfiguration:
         assert ego_configuration.width == default.width
         assert ego_configuration.v_lon_max == default.v_lon_max
         assert ego_configuration.a_lon_max == default.a_lon_max
+
+    def test_positions_after_compile(self):
+        ego_configuration = EgoConfiguration(1000, 50, 0, target_s=150, target_t=0)
+
+        for name in ("start", "target"):
+            with pytest.raises(Exception, match=r"call \.compile\(\)"):
+                getattr(ego_configuration, name)
+
+        ego_configuration.compile(SyntheticRoad(3, 3.75, [StraightSegment(200)]))
+
+        start, target = ego_configuration.start, ego_configuration.target
+        assert (start.lanelet_id, start.s, start.t) == (1000, 50, 0)
+        assert start.x == pytest.approx(50)
+        # Without a target lanelet, the target is on the lanelet of the start
+        assert target.lanelet_id == 1000
+        assert target.x == pytest.approx(150)
 
     def test_legend_has_each_label_once(self):
         ego_configuration = EgoConfiguration(1000, 50, 0, target_s=150, target_t=0)

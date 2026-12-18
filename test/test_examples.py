@@ -11,4 +11,4 @@ EXAMPLES_DIR = Path(__file__).parents[1] / "demo" / "examples"
 def test_example_loads(name):
     scenario = Scenario.from_x(EXAMPLES_DIR / name)
 
-    assert scenario.ego_configuration.target_s == 350
+    assert scenario.ego_configuration.target.s == 350

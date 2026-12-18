@@ -9,7 +9,7 @@ from vehiclemodels.parameters_vehicle1 import parameters_vehicle1
 from vehiclemodels.parameters_vehicle2 import parameters_vehicle2
 from vehiclemodels.parameters_vehicle3 import parameters_vehicle3
 
-from .position import Position, StartAndTarget
+from .position import Position
 from .rendering import Renderable
 from .trajectory import LaneChange, Motion, Trajectory, compute_trajectory, count_steps
 
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from .road.road import Road
 
 
-class Vehicle(StartAndTarget, Renderable):
+class Vehicle(Renderable):
     VEHICLE_TYPE_PARAMETERS = {
         "small": parameters_vehicle1,  # VehicleType.FORD_ESCORT,
         "medium": parameters_vehicle2,  # VehicleType.BMW_320i,
@@ -78,7 +78,7 @@ class Vehicle(StartAndTarget, Renderable):
         start_y: Start y coordinate, used instead of start_lanelet_id/start_s/start_t if provided
         start_lat: Start latitude coordinate, used instead of start_lanelet_id/start_s/start_t if provided
         start_lon: Start longitude coordinate, used instead of start_lanelet_id/start_s/start_t if provided
-        z: Constant altitude in meters for OpenSCENARIO world positions
+        z: Constant altitude in meters for OpenSCENARIO world positions, available as start.z
         target_lanelet_id: ID of the target lanelet, if None, start_lanelet_id is used
         target_s: Target longitudinal position in lanelet with target_lanelet_id
         target_t: Target lateral offset to the center line of the given lanelet in m
@@ -293,10 +293,28 @@ class Vehicle(StartAndTarget, Renderable):
             raise ValueError(msg)
         return self._vehicle_parameters
 
-    def _check_position_is_available(self, name: str) -> None:
+    def _check_not_from_data(self, name: str) -> None:
         if self._initialized_from_data:
             msg = f"Not possible to access {name} when initialized from data."
             raise Exception(msg)
+
+    @property
+    def start(self) -> Position:
+        """
+        Start position. Before compile() it has the given values, afterwards also those that follow from them (see
+        Road.resolve_position). Not available if the vehicle is initialized from data.
+        """
+        self._check_not_from_data("the start position")
+        return self._start_position
+
+    @property
+    def target(self) -> Position:
+        """
+        Target position. Before compile() it has the given values, afterwards also those that follow from them (see
+        Road.resolve_position). Not available if the vehicle is initialized from data.
+        """
+        self._check_not_from_data("the target position")
+        return self._target_position
 
     @property
     def v0(self) -> float:
